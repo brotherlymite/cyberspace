@@ -572,7 +572,7 @@ fn read_frame(reader: &mut impl BufRead) -> Result<Option<ServerFrame>, String> 
         match ServerFrame::parse(line) {
             Ok(frame) => return Ok(Some(frame)),
             // Neither the line nor the parse error is logged: both may hold pane text.
-            Err(_) => eprintln!("cyberdeck: skipped a line from deckd that did not parse"),
+            Err(_) => eprintln!("cyberspace: skipped a line from deckd that did not parse"),
         }
     }
 }

@@ -1,6 +1,6 @@
 {
-  "productName": "Cyberdeck",
-  "identifier": "dev.cyberdeck.app",
+  "productName": "Cyberspace",
+  "identifier": "dev.cyberspace.app",
   "build": {
     "frontendDist": "../../web/dist",
     "beforeBuildCommand": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Cyberdeck",
+        "title": "Cyberspace",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

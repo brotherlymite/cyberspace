@@ -130,7 +130,7 @@ test('settings, host tests, stage events, alerts, sync status and removals parse
     service: false,
   });
   assert.deepEqual(parseHostReport({ ok: false, reason: 'Permission denied' }), { ok: false, reason: 'Permission denied', root_exists: false, package_manager: null, service: false });
-  assert.deepEqual(parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'aarch64', remote: true, root: '/home/me/cyberdeck', work_root: '/home/me/cyberdeck' }).remote, true);
+  assert.deepEqual(parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'aarch64', remote: true, root: '/home/me/cyberspace', work_root: '/home/me/cyberspace' }).remote, true);
   assert.deepEqual(parseStageEvent({ project: 'pr-3', workspace: null, stage: 'laptop', detail: 'git worktree add' }), {
     project: 'pr-3',
     workspace: null,
@@ -201,14 +201,14 @@ test('badge words carry their counts', () => {
 });
 
 test('a pane belongs to the deepest workspace folder that holds it, never to a sibling with a longer name', () => {
-  const a = workspace('ws-1', '/home/me/cyberdeck/work/ws-1');
-  const b = workspace('ws-10', '/home/me/cyberdeck/work/ws-10');
-  const outer = workspace('ws-3', '/home/me/cyberdeck/work');
-  assert.equal(workspaceOf(pane('/home/me/cyberdeck/work/ws-10/src'), [a, b, outer])?.id, 'ws-10');
-  assert.equal(workspaceOf(pane('/home/me/cyberdeck/work/ws-1'), [outer, a, b])?.id, 'ws-1');
+  const a = workspace('ws-1', '/home/me/cyberspace/work/ws-1');
+  const b = workspace('ws-10', '/home/me/cyberspace/work/ws-10');
+  const outer = workspace('ws-3', '/home/me/cyberspace/work');
+  assert.equal(workspaceOf(pane('/home/me/cyberspace/work/ws-10/src'), [a, b, outer])?.id, 'ws-10');
+  assert.equal(workspaceOf(pane('/home/me/cyberspace/work/ws-1'), [outer, a, b])?.id, 'ws-1');
   assert.equal(workspaceOf(pane('/elsewhere'), [a, b]), null);
   // The pane's own workspace id wins over folders.
-  assert.equal(workspaceOf(pane('/home/me/cyberdeck/work/ws-1', { workspace: 'ws-10' }), [a, b])?.id, 'ws-10');
+  assert.equal(workspaceOf(pane('/home/me/cyberspace/work/ws-1', { workspace: 'ws-10' }), [a, b])?.id, 'ws-10');
   assert.equal(insideFolder('/a/b', '/a/b/'), true);
   assert.equal(insideFolder('/a/bc', '/a/b'), false);
 });

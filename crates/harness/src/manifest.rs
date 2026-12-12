@@ -198,7 +198,7 @@ struct Screen {
 }
 
 /// `[voice]`: an extension through which the harness's own live voice
-/// uses the Cyberdeck window's mic and speaker (SPEC 13.8). On a VPS deckd
+/// uses the Cyberspace window's mic and speaker (SPEC 13.8). On a VPS deckd
 /// writes it into the harness's user extension folders; never on a laptop,
 /// where the harness keeps its own audio.
 #[derive(Debug, Clone, Deserialize)]
@@ -1570,7 +1570,7 @@ interactive = ["demo"]
 
 [voice]
 extension = "demo-voice.ts"
-install_as = "extensions/cyberdeck-voice.ts"
+install_as = "extensions/cyberspace-voice.ts"
 dirs = ["~/.demo/agent", "~/.demo/profiles/*/agent"]
 dir_env = "DEMO_AGENT_DIR"
 "#;
@@ -1583,7 +1583,7 @@ dir_env = "DEMO_AGENT_DIR"
         m.set_voice_text("demo-voice.ts", "// voice\n".into())
             .unwrap();
         let v = m.voice_install().unwrap();
-        assert_eq!(v.install_as, "extensions/cyberdeck-voice.ts");
+        assert_eq!(v.install_as, "extensions/cyberspace-voice.ts");
         assert_eq!(v.dirs, ["~/.demo/agent", "~/.demo/profiles/*/agent"]);
         assert_eq!(v.dir_env, Some("DEMO_AGENT_DIR"));
         assert_eq!(

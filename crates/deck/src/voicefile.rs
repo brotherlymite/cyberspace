@@ -3,7 +3,7 @@
 //! On a VPS (`[host] remote = true`) deckd writes each harness's voice
 //! extension, which ships inside the deck, into the harness's user
 //! extension folders when it starts, so the harness's own live voice uses
-//! the Cyberdeck window's mic and speaker. On a laptop it takes the file out
+//! the Cyberspace window's mic and speaker. On a laptop it takes the file out
 //! again: there the harness keeps its own audio. `deck uninstall` takes it
 //! out too. deckd touches no other file of the harness.
 //!
@@ -255,7 +255,7 @@ mod tests {
     fn omp(dirs: &[String]) -> VoiceInstall<'_> {
         VoiceInstall {
             text: "// voice\n",
-            install_as: "extensions/cyberdeck-voice.ts",
+            install_as: "extensions/cyberspace-voice.ts",
             dirs,
             dir_env: Some("PI_CODING_AGENT_DIR"),
         }
@@ -278,7 +278,7 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.path(), profiles.join("linked")).unwrap();
         let dirs = omp_dirs();
         let v = omp(&dirs);
-        let file = "extensions/cyberdeck-voice.ts";
+        let file = "extensions/cyberspace-voice.ts";
         assert_eq!(
             targets(&v, h, None),
             [
@@ -321,7 +321,7 @@ mod tests {
         // ~/.omp exists with the user's own mode; agent/extensions do not.
         fs::create_dir(h.join(".omp")).unwrap();
         fs::set_permissions(h.join(".omp"), fs::Permissions::from_mode(0o755)).unwrap();
-        let file = h.join(".omp/agent/extensions/cyberdeck-voice.ts");
+        let file = h.join(".omp/agent/extensions/cyberspace-voice.ts");
         assert!(write_file(&file, b"// one\n", h).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "// one\n");
         assert_eq!(mode(&file), 0o600);
@@ -365,7 +365,7 @@ mod tests {
         let h = home.path();
         let dir = h.join(".omp/agent/extensions");
         fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("cyberdeck-voice.ts");
+        let file = dir.join("cyberspace-voice.ts");
         // A link to a file elsewhere: neither followed nor replaced.
         let victim = h.join("victim.txt");
         fs::write(&victim, "keep").unwrap();

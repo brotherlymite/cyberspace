@@ -453,7 +453,7 @@ fn snapshot_records_changes_and_leaves_the_repo_alone() {
         .snapshot(&repo, "ws-1")
         .unwrap()
         .expect("a snapshot");
-    assert!(snap.starts_with("refs/cyberdeck/snap/ws-1/"), "{snap}");
+    assert!(snap.starts_with("refs/cyberspace/snap/ws-1/"), "{snap}");
 
     assert_eq!(git(&repo, &status_args), status_before);
     assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index_before);
@@ -489,7 +489,7 @@ fn snapshot_records_changes_and_leaves_the_repo_alone() {
             &["log", "-1", "--format=%an <%ae>|%cn <%ce>|%s", &snap]
         )
         .trim(),
-        "Cyberdeck <cyberdeck@localhost>|Cyberdeck <cyberdeck@localhost>|cyberdeck snapshot ws-1"
+        "Cyberspace <cyberspace@localhost>|Cyberspace <cyberspace@localhost>|cyberspace snapshot ws-1"
     );
 }
 
@@ -523,7 +523,7 @@ fn snapshot_of_a_clean_tree_is_none() {
     let repo = new_repo(&root.join("app"));
     let git_repo = Git::open(&repo).unwrap();
     assert_eq!(git_repo.snapshot(&repo, "ws").unwrap(), None);
-    assert_eq!(git(&repo, &["for-each-ref", "refs/cyberdeck"]), "");
+    assert_eq!(git(&repo, &["for-each-ref", "refs/cyberspace"]), "");
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn snapshot_refuses_bad_input() {
         git_repo.snapshot(&other, "ws"),
         Err(GitError::NotWorktree(_))
     ));
-    assert_eq!(git(&other, &["for-each-ref", "refs/cyberdeck"]), "");
+    assert_eq!(git(&other, &["for-each-ref", "refs/cyberspace"]), "");
 }
 
 #[test]
@@ -555,9 +555,9 @@ fn prune_removes_old_snapshots_only() {
     let fresh = git_repo.snapshot(&repo, "ws").unwrap().expect("a snapshot");
     let head = git(&repo, &["rev-parse", "HEAD"]).trim().to_owned();
     for name in [
-        "refs/cyberdeck/snap/ws/1000",
-        "refs/cyberdeck/snap/old/2000",
-        "refs/cyberdeck/snap/ws/not-a-time",
+        "refs/cyberspace/snap/ws/1000",
+        "refs/cyberspace/snap/old/2000",
+        "refs/cyberspace/snap/ws/not-a-time",
     ] {
         git(&repo, &["update-ref", name, &head]);
     }
@@ -566,11 +566,11 @@ fn prune_removes_old_snapshots_only() {
     assert_eq!(git_repo.prune_snapshots(week).unwrap(), 2);
     let left = git(
         &repo,
-        &["for-each-ref", "--format=%(refname)", "refs/cyberdeck"],
+        &["for-each-ref", "--format=%(refname)", "refs/cyberspace"],
     );
     let mut left: Vec<&str> = left.lines().collect();
     left.sort_unstable();
-    assert_eq!(left, [fresh.as_str(), "refs/cyberdeck/snap/ws/not-a-time"]);
+    assert_eq!(left, [fresh.as_str(), "refs/cyberspace/snap/ws/not-a-time"]);
     assert_eq!(git_repo.prune_snapshots(week).unwrap(), 0);
 }
 

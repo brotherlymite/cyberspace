@@ -43,7 +43,7 @@ pub struct Work {
 }
 
 impl Work {
-    /// `DECK_WORK` when set, else the root (`~/cyberdeck` by default).
+    /// `DECK_WORK` when set, else the root (`~/cyberspace` by default).
     pub fn from_env() -> Result<Self, String> {
         Self::at(Layout::from_env()?.work)
     }
@@ -420,7 +420,7 @@ mod tests {
 
     fn work() -> (tempfile::TempDir, Work) {
         let tmp = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(tmp.path()).unwrap().join("cyberdeck");
+        let root = fs::canonicalize(tmp.path()).unwrap().join("cyberspace");
         (tmp, Work::at(root).unwrap())
     }
 
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn the_work_root_must_be_absolute() {
-        assert!(Work::at(PathBuf::from("cyberdeck")).is_err());
+        assert!(Work::at(PathBuf::from("cyberspace")).is_err());
         assert!(Work::at(PathBuf::from("/w")).is_ok());
     }
 

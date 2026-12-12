@@ -185,7 +185,7 @@ export function loudness(node: AnalyserNode): number {
 
 function micProblem(e: unknown): string {
   if (e instanceof DOMException && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) {
-    return 'The microphone is blocked. Allow Cyberdeck in System Settings → Privacy & Security → Microphone.';
+    return 'The microphone is blocked. Allow Cyberspace in System Settings → Privacy & Security → Microphone.';
   }
   if (e instanceof DOMException && e.name === 'NotFoundError') return 'No microphone was found.';
   return `Could not open the microphone: ${cleanLine(errorText(e), 300)}`;

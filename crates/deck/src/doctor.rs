@@ -391,7 +391,7 @@ fn check_inotify(r: &mut Report) {
                 ),
             );
             r.fix(
-                "echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-cyberdeck.conf && sudo sysctl --system",
+                "echo fs.inotify.max_user_watches=524288 | sudo tee /etc/sysctl.d/90-cyberspace.conf && sudo sysctl --system",
             );
         }
         Some(n) => r.ok("inotify", format!("fs.inotify.max_user_watches is {n}")),

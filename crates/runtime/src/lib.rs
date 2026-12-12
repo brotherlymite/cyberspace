@@ -1,6 +1,6 @@
 //! tmux control for deckd (SPEC 12).
 //!
-//! The deck runs one tmux server of its own (`tmux -L cyberdeck`) and one
+//! The deck runs one tmux server of its own (`tmux -L cyberspace`) and one
 //! tmux session for each pane. The session name is the pane id. Every call
 //! runs tmux with an argv, never through a shell. Sessions are named with
 //! the exact form `=<name>:` so tmux never matches a name by prefix; a pane's
@@ -19,7 +19,7 @@ use std::process::{Command, Output, Stdio};
 use deck_proto::PaneId;
 
 /// The socket name of the deck's tmux server.
-pub const DEFAULT_SOCKET: &str = "cyberdeck";
+pub const DEFAULT_SOCKET: &str = "cyberspace";
 /// The oldest tmux the deck supports.
 pub const MIN_VERSION: (u32, u32) = (3, 2);
 
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn socket_names_are_checked() {
-        assert!(Tmux::new("cyberdeck").is_ok());
+        assert!(Tmux::new("cyberspace").is_ok());
         assert!(Tmux::new("deck-test-1_2").is_ok());
         for bad in ["", "a b", "../x", "a/b", "-L", "x;y"] {
             assert!(Tmux::new(bad).is_err(), "{bad}");

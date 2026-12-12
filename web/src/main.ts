@@ -11,7 +11,7 @@ function showStartError(e: unknown): void {
     'div',
     { class: 'banner', data: { link: 'down' }, attrs: { role: 'alert' } },
     h('span', { class: 'banner-mark', attrs: { 'aria-hidden': 'true' } }),
-    h('span', { class: 'banner-title', text: 'Cyberdeck could not start' }),
+    h('span', { class: 'banner-title', text: 'Cyberspace could not start' }),
     h('span', { class: 'banner-text', text: cleanLine(errorText(e), 300) }),
   );
   (document.getElementById('main') ?? document.body).prepend(banner);

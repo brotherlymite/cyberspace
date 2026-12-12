@@ -21,9 +21,9 @@ use std::time::{Duration, Instant};
 
 /// Marks the PATH in the shell's output, so text that the shell's start
 /// files print is skipped.
-const MARK: &str = "__CYBERDECK_PATH__";
+const MARK: &str = "__CYBERSPACE_PATH__";
 /// The fixed command. Keep `MARK` in step.
-const SCRIPT: &str = r#"printf '\n__CYBERDECK_PATH__%s__CYBERDECK_PATH__\n' "$PATH""#;
+const SCRIPT: &str = r#"printf '\n__CYBERSPACE_PATH__%s__CYBERSPACE_PATH__\n' "$PATH""#;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Asking the shell again sooner than this gives the last answer.
 const REFRESH_GAP: Duration = Duration::from_secs(10);

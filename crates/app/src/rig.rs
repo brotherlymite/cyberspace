@@ -3,11 +3,11 @@
 //! `SetEnv` gives it a temp `HOME`, `DECK_HOME` and tmux socket, and its
 //! `ForceCommand` runs each command from that `HOME` (sshd itself starts
 //! in your real home folder; Mutagen finds its agent from the folder a
-//! command starts in). Nothing touches `~/.ssh`, `~/.cyberdeck`, your
+//! command starts in). Nothing touches `~/.ssh`, `~/.cyberspace`, your
 //! Mutagen daemon or a real tmux server.
 //!
 //! Needs `/usr/sbin/sshd`, `ssh-keygen`, tmux, a built `deck` (run
-//! `cargo build -p deck` first, or set `CYBERDECK_DECK`), and for the sync
+//! `cargo build -p deck` first, or set `CYBERSPACE_DECK`), and for the sync
 //! test `mutagen` on `PATH`.
 
 use std::fs::Permissions;
@@ -71,7 +71,7 @@ impl Rig {
     }
 
     fn deck_home(&self) -> PathBuf {
-        self.path("home/.cyberdeck")
+        self.path("home/.cyberspace")
     }
 
     fn start() -> Rig {
@@ -289,7 +289,7 @@ fn remote_mode_runs_over_a_real_sshd() {
     assert_eq!(report.arch.as_deref(), Some("arm64"), "{report:?}");
     assert!(report.tmux_version.is_some(), "{report:?}");
     assert_eq!(report.deck_version, None, "not installed yet: {report:?}");
-    assert_eq!(report.root, "~/cyberdeck");
+    assert_eq!(report.root, "~/cyberspace");
     assert!(!report.root_exists, "{report:?}");
     assert_eq!(report.package_manager, None, "probed on Linux only");
     assert!(!report.service, "{report:?}");
@@ -308,9 +308,19 @@ fn remote_mode_runs_over_a_real_sshd() {
     })
     .unwrap();
     assert_eq!(binary.path, laptop_deck);
+
+    // A source checkout on the host is not an install, even with the same name.
+    let checkout = rig.path("home/src/cyberspace");
+    std::fs::create_dir_all(checkout.join(".git")).unwrap();
+    let other = RemotePath::parse("src/cyberspace/bin/deck").unwrap();
+    let err = host::install_deck(&target, &other, platform, &binary).unwrap_err();
+    assert!(err.contains("~/src/cyberspace"), "{err}");
+    assert!(!checkout.join(".cyberspace-root").exists());
+    assert!(!checkout.join("bin").exists());
+
     let version = host::install_deck(&target, &deck, platform, &binary).unwrap();
     assert_eq!(version, deck_proto::VERSION);
-    let root = rig.path("home/cyberdeck");
+    let root = rig.path("home/cyberspace");
     assert!(!root.join("bin/deck.new").exists());
     assert_eq!(
         host::sha256_file(&root.join("bin/deck")).unwrap(),
@@ -318,10 +328,10 @@ fn remote_mode_runs_over_a_real_sshd() {
     );
     let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(
-        std::fs::read_to_string(root.join(".cyberdeck-root")).unwrap(),
-        "cyberdeck\n"
+        std::fs::read_to_string(root.join(".cyberspace-root")).unwrap(),
+        "cyberspace\n"
     );
-    assert_eq!(mode(&root.join(".cyberdeck-root")), 0o600);
+    assert_eq!(mode(&root.join(".cyberspace-root")), 0o600);
     assert_eq!(mode(&root), 0o700);
     assert!(legacy.is_file(), "a program that is not deck is kept");
 
@@ -615,14 +625,14 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
     let target = rig.target();
     // An absolute deck path in a root folder of its own.
     let deck =
-        RemotePath::parse(&rig.path("home/cyberdeck/bin/deck").display().to_string()).unwrap();
+        RemotePath::parse(&rig.path("home/cyberspace/bin/deck").display().to_string()).unwrap();
     let platform = host::platform(&target).unwrap();
     let binary = host::pick_binary(platform, Platform::laptop(), Path::new("/nowhere"), || {
         Ok(built_deck())
     })
     .unwrap();
     host::install_deck(&target, &deck, platform, &binary).unwrap();
-    assert!(rig.path("home/cyberdeck/.cyberdeck-root").is_file());
+    assert!(rig.path("home/cyberspace/.cyberspace-root").is_file());
     let (link, _) = start_link(&mut rig, &target, &deck);
     let sync = Sync::start(&rig);
 

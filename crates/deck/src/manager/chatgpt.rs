@@ -33,7 +33,7 @@ pub const REDIRECT: &str = "http://localhost:1455/auth/callback";
 /// Where the device-code sign-in's code is exchanged.
 const DEVICE_REDIRECT: &str = "https://auth.openai.com/deviceauth/callback";
 /// Names this program in the sign-in and in model calls.
-pub const ORIGINATOR: &str = "cyberdeck";
+pub const ORIGINATOR: &str = "cyberspace";
 /// The client version the backend gates models on.
 pub const CLIENT_VERSION: &str = "0.172.0";
 /// The table of `secrets.toml` that holds the sign-in.

@@ -44,7 +44,7 @@ use nix::sys::stat::{Mode, umask};
 #[command(
     name = "deck",
     version,
-    about = "Cyberdeck: agents in tmux, run from one window"
+    about = "Cyberspace: agents in tmux, run from one window"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -131,8 +131,8 @@ enum Cmd {
         steps: Vec<String>,
     },
     /// Remove the deck from this host: stop deckd and delete its folder
-    /// (the root, `~/cyberdeck` by default). Refuses a folder without the
-    /// `.cyberdeck-root` marker unless it is the default with only the
+    /// (the root, `~/cyberspace` by default). Refuses a folder without the
+    /// `.cyberspace-root` marker unless it is the default with only the
     /// deck's own folders in it, and refuses while panes still run.
     Uninstall {
         /// Yes, delete it.

@@ -5,12 +5,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Set this to the full path of `deck` to pick a build by hand.
-pub const ENV: &str = "CYBERDECK_DECK";
+pub const ENV: &str = "CYBERSPACE_DECK";
 
 const MISSING: &str = "could not find the `deck` program. \
-    Build it with `cargo build -p deck`, or set CYBERDECK_DECK to its full path";
+    Build it with `cargo build -p deck`, or set CYBERSPACE_DECK to its full path";
 
-/// Look in this order: `CYBERDECK_DECK`, the folder of this program, then
+/// Look in this order: `CYBERSPACE_DECK`, the folder of this program, then
 /// the login PATH. The first call may wait for the login PATH; keep it off
 /// the UI thread.
 pub fn locate() -> Result<PathBuf, String> {

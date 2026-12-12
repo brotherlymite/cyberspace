@@ -319,7 +319,7 @@ mod tests {
         let place = WsPlace {
             project: pr,
             laptop: PathBuf::from("/Users/me/code/app"),
-            host_folder: "/home/me/cyberdeck/work/ws-2".into(),
+            host_folder: "/home/me/cyberspace/work/ws-2".into(),
             branch: Some("main".into()),
             code: None,
         };

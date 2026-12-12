@@ -1,5 +1,5 @@
 //! Voice in a pane (SPEC 13.8). On a VPS a harness's own live voice (`/live`
-//! in omp) uses the Cyberdeck window's mic and speaker: the harness's voice
+//! in omp) uses the Cyberspace window's mic and speaker: the harness's voice
 //! extension links to deckd as a `pane_ext` client, asks for a call, and
 //! the window's WebRTC offer goes to it; the harness signals the call with
 //! its own sign-in and answers. Audio flows between the window and OpenAI,
@@ -348,12 +348,12 @@ impl State {
     pub(super) fn window_gone(&mut self, window: u64) {
         self.end_pane_call(
             |c| c.window == window,
-            Some("the Cyberdeck window closed".to_owned()),
+            Some("the Cyberspace window closed".to_owned()),
         );
         if self.windows.is_empty() {
             let asking: Vec<PaneId> = self.voices.asks.keys().cloned().collect();
             for pane in asking {
-                self.end_ask(&pane, Some("the Cyberdeck window closed"));
+                self.end_ask(&pane, Some("the Cyberspace window closed"));
             }
         }
     }
@@ -427,7 +427,7 @@ impl Deckd {
             .map(|(p, _)| p.clone())
             .collect();
         let why = format!(
-            "the Cyberdeck window did not start the call in {} s",
+            "the Cyberspace window did not start the call in {} s",
             ASK_LIFE.as_secs()
         );
         for pane in old {
@@ -930,10 +930,10 @@ impl Deckd {
             return Err("a voice call runs here already".to_owned());
         }
         if st.voices.asks.contains_key(pane) {
-            return Err("this pane asks already; the Cyberdeck window shows it".to_owned());
+            return Err("this pane asks already; the Cyberspace window shows it".to_owned());
         }
         if st.windows.is_empty() {
-            return Err("the Cyberdeck window is not open".to_owned());
+            return Err("the Cyberspace window is not open".to_owned());
         }
         let (kind, born) = st
             .panes

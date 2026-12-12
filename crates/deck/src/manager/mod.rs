@@ -64,7 +64,7 @@ pub use self::chatgpt::NOT_SIGNED_IN;
 pub use self::speech::MISSING as NO_SPEECH_TOOL;
 
 /// The deck's words and rules, for the text channels.
-const INSTRUCTIONS: &str = "You are the manager of Cyberdeck, a deck that runs coding agents in tmux panes, with tasks, a queue and schedules. You talk with one person: the owner of the deck. Your tools are the deck's own commands; you have no other tools.
+const INSTRUCTIONS: &str = "You are the manager of Cyberspace, a deck that runs coding agents in tmux panes, with tasks, a queue and schedules. You talk with one person: the owner of the deck. Your tools are the deck's own commands; you have no other tools.
 
 Rules:
 - Answer in short, plain, simple English. No tables.

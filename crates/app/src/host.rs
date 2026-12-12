@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::ssh::{self, Host, Input, LEGACY_DECK, Ran, RemotePath, Target, Tty};
 
 /// Set this to the folder with the Linux builds of `deck`.
-pub const HOST_BIN_ENV: &str = "CYBERDECK_HOST_BIN";
+pub const HOST_BIN_ENV: &str = "CYBERSPACE_HOST_BIN";
 /// A short command on the host.
 const SHORT: Duration = Duration::from_secs(30);
 /// Copying `deck` to the host.
@@ -39,10 +39,10 @@ const MAX_BACKUP_NAME: usize = 200;
 const TMUX_MIN: (u32, u32) = (3, 2);
 /// The systemd user unit, from the home on the host.
 const UNIT_DIR: &str = ".config/systemd/user";
-const UNIT_NAME: &str = "cyberdeck.service";
+const UNIT_NAME: &str = "cyberspace.service";
 /// The file that marks the root folder; `deck` finds its root by it.
-const ROOT_MARKER: &str = ".cyberdeck-root";
-const ROOT_MARKER_TEXT: &str = "cyberdeck\n";
+const ROOT_MARKER: &str = ".cyberspace-root";
+const ROOT_MARKER_TEXT: &str = "cyberspace\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -130,7 +130,7 @@ pub struct Report {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub deck_version: Option<String>,
     /// The folder that holds everything the deck puts on the host, as you
-    /// would type it there: `~/cyberdeck`.
+    /// would type it there: `~/cyberspace`.
     pub root: String,
     pub root_exists: bool,
     /// Found on Linux hosts only.
@@ -386,7 +386,7 @@ pub struct Binary {
     pub sha256: String,
 }
 
-/// The folder with the Linux builds: `CYBERDECK_HOST_BIN`, else `host-bin`
+/// The folder with the Linux builds: `CYBERSPACE_HOST_BIN`, else `host-bin`
 /// next to this program. A debug build run from the repo (`cargo run`) also
 /// looks in the repo's `host-bin`, where `scripts/build-host-deck.sh` writes.
 pub fn host_bin_dir() -> Result<PathBuf, String> {
@@ -499,7 +499,7 @@ pub fn install_target(saved: &RemotePath) -> RemotePath {
 
 /// Copy `binary` to `deck` on the host: into `<deck>.new` first, check its
 /// sha256 there, then move it over the old one. A deck in a root folder
-/// (`…/cyberdeck/bin/deck`) marks that folder with `.cyberdeck-root`. Then
+/// (`…/cyberspace/bin/deck`) marks that folder with `.cyberspace-root`. Then
 /// the deck of the old layout goes, and an enabled service is pointed at
 /// the new program and restarted. Returns the version the installed `deck`
 /// reports.
@@ -510,7 +510,10 @@ pub fn install_deck(
     binary: &Binary,
 ) -> Result<String, String> {
     let new = format!("{}.new", deck.as_str());
-    short(target, &["mkdir", "-p", deck.parent()])?;
+    if let Some(root) = deck.root() {
+        prepare_root(target, root)?;
+    }
+    short(target, &["mkdir", "-p", "-m", "700", deck.parent()])?;
     // tee writes the file; what it copies to stdout is thrown away here.
     must(
         target,
@@ -529,9 +532,6 @@ pub fn install_deck(
         ));
     }
     short(target, &["mv", "-f", &new, deck.as_str()])?;
-    if let Some(root) = deck.root() {
-        mark_root(target, root, deck.parent())?;
-    }
     let out = short(target, &[deck.as_str(), "--version"])?;
     let version = version_word(&out).ok_or_else(|| {
         format!(
@@ -561,11 +561,23 @@ fn remote_sha256(target: &Target, os: Os, path: &str) -> Result<String, String> 
         .to_ascii_lowercase())
 }
 
-/// Make the root folder and its `bin` private and put the marker in it,
-/// so `deck` takes the folder as its root.
-fn mark_root(target: &Target, root: &str, bin: &str) -> Result<(), String> {
-    short(target, &["chmod", "700", root, bin])?;
+/// Only mark a folder we create. A checkout can also be named `cyberspace`,
+/// and uninstall treats the marker as permission to delete the whole folder.
+fn prepare_root(target: &Target, root: &str) -> Result<(), String> {
     let marker = format!("{root}/{ROOT_MARKER}");
+    if succeeds(target, &["test", "-f", &marker])? {
+        return Ok(());
+    }
+    if let Some((parent, _)) = root.rsplit_once('/').filter(|(p, _)| !p.is_empty()) {
+        short(target, &["mkdir", "-p", parent])?;
+    }
+    // No -p here: an existing folder must not become ours.
+    if !succeeds(target, &["mkdir", "-m", "700", root])? {
+        return Err(format!(
+            "Cannot create {} on the host. Choose a new folder or an existing Cyberspace install.",
+            shown_root(root)
+        ));
+    }
     must(
         target,
         &["tee", &marker],
@@ -627,7 +639,7 @@ pub fn unit_text(deck: &RemotePath) -> String {
     };
     format!(
         "[Unit]\n\
-         Description=Cyberdeck deckd\n\
+         Description=Cyberspace deckd\n\
          \n\
          [Service]\n\
          Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n\
@@ -1092,7 +1104,7 @@ mod tests {
     fn the_unit_runs_deck_serve_from_the_home_or_an_absolute_path() {
         let unit = unit_text(&RemotePath::default());
         assert!(
-            unit.contains("ExecStart=%h/cyberdeck/bin/deck serve\n"),
+            unit.contains("ExecStart=%h/cyberspace/bin/deck serve\n"),
             "{unit}"
         );
         assert!(unit.contains("Restart=on-failure\n"));
@@ -1110,9 +1122,9 @@ mod tests {
         assert_eq!(install_target(&own), own);
         assert_eq!(
             shown_root(RemotePath::default().root_or_default()),
-            "~/cyberdeck"
+            "~/cyberspace"
         );
-        assert_eq!(shown_root("/srv/cyberdeck"), "/srv/cyberdeck");
+        assert_eq!(shown_root("/srv/cyberspace"), "/srv/cyberspace");
     }
 
     #[test]
@@ -1195,7 +1207,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("backups");
         let host = Host::parse("vps").unwrap();
-        let remote = ["cyberdeck/bin/deck", "backup"];
+        let remote = ["cyberspace/bin/deck", "backup"];
         let name = "vps-20251211-101500.tar.gz";
 
         let saved = save_backup(

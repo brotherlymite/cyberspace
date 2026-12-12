@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! <root>/bin/deck            the program (the app installs it there)
-//! <root>/.cyberdeck-root     marks a root the app made
+//! <root>/.cyberspace-root    marks a root the app made
 //! <root>/home                deckd's state: deck.db, run/, logs/, state/, hooks/
 //! <root>/projects, work      seeds and workdirs (crate::work)
 //! <root>/tasks, baselines    task prompts, logs and changes; baselines
@@ -14,9 +14,9 @@
 //! ```
 //!
 //! The root is `DECK_ROOT`, else the folder of a marked install (the
-//! running program is `<dir>/bin/deck` and `<dir>/.cyberdeck-root` is a
-//! file), else `~/cyberdeck`. Without `DECK_ROOT` or the marker (the
-//! laptop, an older host) the home stays `~/.cyberdeck` and tasks stay in
+//! running program is `<dir>/bin/deck` and `<dir>/.cyberspace-root` is a
+//! file), else `~/cyberspace`. Without `DECK_ROOT` or the marker (the
+//! laptop, an older host) the home stays `~/.cyberspace` and tasks stay in
 //! it. `DECK_HOME` and `DECK_WORK` override their parts; `DECK_WORK` alone
 //! also stands for the root, as it did before there was one.
 
@@ -31,9 +31,9 @@ use deck_runtime::DEFAULT_SOCKET;
 use nix::fcntl::{Flock, FlockArg};
 
 /// The file that marks a root the app made. Its text is not read.
-pub const MARKER: &str = ".cyberdeck-root";
+pub const MARKER: &str = ".cyberspace-root";
 /// The home of a deck from before the root, in your home folder.
-const OLD_HOME: &str = ".cyberdeck";
+const OLD_HOME: &str = ".cyberspace";
 
 /// Where the root came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub enum RootFrom {
     Env,
     /// The running program is `<root>/bin/deck` next to the marker.
     Marker,
-    /// `DECK_WORK` or `~/cyberdeck`, with the home at `~/.cyberdeck`.
+    /// `DECK_WORK` or `~/cyberspace`, with the home at `~/.cyberspace`.
     Default,
 }
 
@@ -58,7 +58,7 @@ pub struct Layout {
     /// Where `tasks/` and `baselines/` live: the root, or the home of a
     /// deck without one.
     pub data: PathBuf,
-    /// `~/.cyberdeck`, when this deck keeps its home in the root and so
+    /// `~/.cyberspace`, when this deck keeps its home in the root and so
     /// takes over an old home found there.
     pub old_home: Option<PathBuf>,
 }
@@ -110,7 +110,7 @@ impl Layout {
         } else if let Some(w) = &env_work {
             (w.clone(), RootFrom::Default)
         } else {
-            (user_home()?.join("cyberdeck"), RootFrom::Default)
+            (user_home()?.join("cyberspace"), RootFrom::Default)
         };
         check_dir("DECK_ROOT", &root)?;
         let in_root = from != RootFrom::Default;
@@ -155,7 +155,7 @@ impl Layout {
     }
 }
 
-/// `<dir>` when `exe` is `<dir>/bin/<program>` and `<dir>/.cyberdeck-root`
+/// `<dir>` when `exe` is `<dir>/bin/<program>` and `<dir>/.cyberspace-root`
 /// is a file.
 fn marked_root(exe: &Path) -> Option<PathBuf> {
     let bin = exe.parent()?;
@@ -182,7 +182,7 @@ fn check_dir(name: &str, dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Move an old home (`~/.cyberdeck`) to `<root>/home`, and its `tasks` and
+/// Move an old home (`~/.cyberspace`) to `<root>/home`, and its `tasks` and
 /// `baselines` into the root, once: only while `<root>/home` does not
 /// exist, and only while no deckd runs on the old home. A rename, so both
 /// must be on one file system. Says what it did, for deckd's log.
@@ -311,7 +311,7 @@ pub fn user_home() -> Result<PathBuf, String> {
     }
 }
 
-/// The name of the deck's tmux server: `DECK_TMUX_SOCKET`, else `cyberdeck`.
+/// The name of the deck's tmux server: `DECK_TMUX_SOCKET`, else `cyberspace`.
 pub fn tmux_socket() -> String {
     match std::env::var("DECK_TMUX_SOCKET") {
         Ok(s) if !s.is_empty() => s,
@@ -384,7 +384,7 @@ mod tests {
         let me = tmp.path().join("me");
         let marked = tmp.path().join("marked");
         fs::create_dir_all(marked.join("bin")).unwrap();
-        fs::write(marked.join(MARKER), "cyberdeck\n").unwrap();
+        fs::write(marked.join(MARKER), "cyberspace\n").unwrap();
         let exe = marked.join("bin/deck");
         let plain_exe = tmp.path().join("target/debug/deck");
 
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(l.baselines(), Path::new("/srv/deck/baselines"));
         assert_eq!(l.tools(), Path::new("/srv/deck/tools"));
         assert_eq!(l.tmp(), Path::new("/srv/deck/tmp"));
-        assert_eq!(l.old_home, Some(me.join(".cyberdeck")));
+        assert_eq!(l.old_home, Some(me.join(".cyberspace")));
 
         // A program at <dir>/bin/deck next to the marker.
         let l = resolve(None, None, None, Some(&exe), &me).unwrap();
@@ -409,10 +409,10 @@ mod tests {
         for exe in [plain_exe.as_path(), &tmp.path().join("nomark/bin/deck")] {
             let l = resolve(None, None, None, Some(exe), &me).unwrap();
             assert_eq!(l.from, RootFrom::Default);
-            assert_eq!(l.root, me.join("cyberdeck"));
-            assert_eq!(l.home, me.join(".cyberdeck"));
-            assert_eq!(l.work, me.join("cyberdeck"));
-            assert_eq!(l.tasks(), me.join(".cyberdeck/tasks"));
+            assert_eq!(l.root, me.join("cyberspace"));
+            assert_eq!(l.home, me.join(".cyberspace"));
+            assert_eq!(l.work, me.join("cyberspace"));
+            assert_eq!(l.tasks(), me.join(".cyberspace/tasks"));
             assert_eq!(l.old_home, None);
         }
         // A marker that is a folder does not count.
@@ -457,13 +457,13 @@ mod tests {
     fn an_old_home_moves_into_the_root_once() {
         let tmp = tempfile::tempdir().unwrap();
         let me = tmp.path().join("me");
-        let old = me.join(".cyberdeck");
+        let old = me.join(".cyberspace");
         fs::create_dir_all(old.join("run")).unwrap();
         fs::create_dir_all(old.join("tasks/T-1")).unwrap();
         fs::create_dir_all(old.join("baselines/T-1")).unwrap();
         fs::write(old.join("deck.db"), "db").unwrap();
         fs::write(old.join("run/serve.lock"), "").unwrap();
-        let root = tmp.path().join("me/cyberdeck");
+        let root = tmp.path().join("me/cyberspace");
         let root_text = root.to_str().unwrap().to_owned();
         let layout = resolve(Some(&root_text), None, None, None, &me).unwrap();
 
@@ -500,7 +500,7 @@ mod tests {
         let paths = Paths::new(layout);
         assert_eq!(paths.create().unwrap(), None);
         assert!(paths.run.is_dir());
-        // A deck without a root never touches ~/.cyberdeck.
+        // A deck without a root never touches ~/.cyberspace.
         let plain = resolve(None, None, None, None, &me).unwrap();
         assert_eq!(migrate_old_home(&plain).unwrap(), None);
     }

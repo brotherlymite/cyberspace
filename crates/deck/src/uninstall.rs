@@ -3,10 +3,10 @@
 //!
 //! It stops deckd, then deletes the root with the careful delete of
 //! `crate::work` (no link is followed). It refuses a root that does not
-//! look like the deck's: one without the `.cyberdeck-root` marker, unless
-//! it is the default `~/cyberdeck` holding only the deck's own folders. It
+//! look like the deck's: one without the `.cyberspace-root` marker, unless
+//! it is the default `~/cyberspace` holding only the deck's own folders. It
 //! also refuses while panes still run in the deck's tmux server, since
-//! their folders would vanish under them. An old home (`~/.cyberdeck`) of
+//! their folders would vanish under them. An old home (`~/.cyberspace`) of
 //! a deck that keeps its home in the root goes too, and `~/.mutagen`
 //! (Mutagen's agent) with `--mutagen`. The voice extension deckd put in
 //! harnesses' own extension folders goes too (SPEC 13.8). The systemd unit
@@ -71,7 +71,7 @@ pub fn run(yes: bool, mutagen: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The root is the deck's: it has the marker, or it is `~/cyberdeck` with
+/// The root is the deck's: it has the marker, or it is `~/cyberspace` with
 /// nothing in it the deck did not make. Never a link, your home folder or
 /// a folder above it.
 fn check_root(root: &Path, me: &Path) -> Result<(), String> {
@@ -91,7 +91,7 @@ fn check_root(root: &Path, me: &Path) -> Result<(), String> {
     if fs::symlink_metadata(root.join(MARKER)).is_ok_and(|m| m.is_file()) {
         return Ok(());
     }
-    if root == me.join("cyberdeck") {
+    if root == me.join("cyberspace") {
         let list = fs::read_dir(root).map_err(|e| format!("{shown}: {e}"))?;
         for entry in list.flatten() {
             let name = entry.file_name();
@@ -170,7 +170,7 @@ mod tests {
     fn only_a_marked_root_or_the_plain_default_is_deleted() {
         let tmp = tempfile::tempdir().unwrap();
         let me = tmp.path().join("me");
-        let default = me.join("cyberdeck");
+        let default = me.join("cyberspace");
         fs::create_dir_all(default.join("home")).unwrap();
         fs::create_dir_all(default.join("work/ws-1")).unwrap();
         assert!(check_root(&default, &me).is_ok());

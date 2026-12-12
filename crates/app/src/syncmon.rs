@@ -983,7 +983,7 @@ mod tests {
         WsPlace {
             project: ProjectId::new(1),
             laptop: PathBuf::from(laptop),
-            host_folder: "/home/me/cyberdeck/work/ws-1".to_owned(),
+            host_folder: "/home/me/cyberspace/work/ws-1".to_owned(),
             branch: None,
             code: None,
         }
@@ -1066,7 +1066,7 @@ mod tests {
                 &WorkspaceId::new(1),
                 &WsPlace {
                     laptop: laptop.to_path_buf(),
-                    host_folder: "~/cyberdeck/work/ws-1".into(),
+                    host_folder: "~/cyberspace/work/ws-1".into(),
                     ..place("/unused")
                 },
             )
@@ -1182,14 +1182,14 @@ mod tests {
             .args([
                 "for-each-ref",
                 "--format=%(refname)",
-                "refs/cyberdeck/snap/",
+                "refs/cyberspace/snap/",
             ])
             .output()
             .unwrap();
         let snaps = String::from_utf8(snaps.stdout).unwrap();
         let shown = status(&ctx.shared.sync);
         assert!(
-            snaps.contains("refs/cyberdeck/snap/ws-1/"),
+            snaps.contains("refs/cyberspace/snap/ws-1/"),
             "{snaps:?} {shown:?}"
         );
         assert_eq!(shown.len(), 1, "{shown:?}");

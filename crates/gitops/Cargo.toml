@@ -1,6 +1,6 @@
 [package]
 name = "deck-gitops"
-description = "Git on the laptop for Cyberdeck: repo scan, worktrees, safety snapshots and the project seed"
+description = "Git on the laptop for Cyberspace: repo scan, worktrees, safety snapshots and the project seed"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

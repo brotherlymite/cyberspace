@@ -1,4 +1,4 @@
-//! The app's settings: `~/.config/cyberdeck/config.toml`. The file is optional.
+//! The app's settings: `~/.config/cyberspace/config.toml`. The file is optional.
 //!
 //! ```toml
 //! scan = ["~/code", "/work/repos"]   # folders to look for repos in
@@ -7,7 +7,7 @@
 //! [remote]
 //! host = "vps"                       # a Host from ~/.ssh/config, or user@host[:port]
 //! ssh_config = "~/.ssh/deck_config"  # optional: given to ssh as -F
-//! deck = "cyberdeck/bin/deck"        # optional: deck on the host, from your home there
+//! deck = "cyberspace/bin/deck"       # optional: deck on the host, from your home there
 //!
 //! [[sync]]                           # optional, one for each repo (SPEC 9.4 point 5)
 //! repo = "~/code/app"
@@ -136,7 +136,7 @@ pub struct Settings {
 }
 
 pub fn path(home: &Path) -> PathBuf {
-    home.join(".config").join("cyberdeck").join("config.toml")
+    home.join(".config").join("cyberspace").join("config.toml")
 }
 
 /// Read the settings file. A missing file gives the defaults.
@@ -428,7 +428,7 @@ mod tests {
         let s = settings(home.path()).unwrap();
         assert_eq!(s.mode, Mode::Local);
         assert_eq!(s.host, None);
-        assert_eq!(s.deck, "cyberdeck/bin/deck");
+        assert_eq!(s.deck, "cyberspace/bin/deck");
     }
 
     #[test]
@@ -450,7 +450,7 @@ mod tests {
         let c = parse("mode = \"remote\"\n[remote]\nhost = \"vps\"\n", home).unwrap();
         assert_eq!(
             c.active_remote().unwrap().deck.as_str(),
-            "cyberdeck/bin/deck"
+            "cyberspace/bin/deck"
         );
         // The old default, saved by hand, still loads; installing moves it.
         let c = parse(
@@ -510,7 +510,7 @@ mod tests {
             Mode::Remote,
             Some(" vps "),
             Some("~/.ssh/deck"),
-            Some("cyberdeck/bin/deck"),
+            Some("cyberspace/bin/deck"),
         )
         .unwrap();
         assert_eq!(saved.host.as_deref(), Some("vps"));
@@ -597,7 +597,7 @@ mod tests {
         )
         .unwrap();
         let saved = save_deck(home.path(), &RemotePath::default()).unwrap();
-        assert_eq!(saved.deck, "cyberdeck/bin/deck");
+        assert_eq!(saved.deck, "cyberspace/bin/deck");
         assert_eq!(saved.mode, Mode::Remote);
         assert_eq!(saved.ssh_config.as_deref(), Some("~/.ssh/deck"));
         let text = std::fs::read_to_string(path(home.path())).unwrap();

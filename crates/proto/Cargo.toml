@@ -1,6 +1,6 @@
 [package]
 name = "deck-proto"
-description = "Wire types and text helpers shared by the Cyberdeck app, the deck CLI and deckd"
+description = "Wire types and text helpers shared by the Cyberspace app, the deck CLI and deckd"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

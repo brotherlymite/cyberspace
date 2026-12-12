@@ -85,7 +85,7 @@ impl Deck {
             .unwrap();
         std::fs::create_dir_all(dir.path().join("bin")).unwrap();
         std::fs::create_dir_all(dir.path().join("login-bin")).unwrap();
-        std::fs::create_dir_all(dir.path().join("config/cyberdeck/harnesses")).unwrap();
+        std::fs::create_dir_all(dir.path().join("config/cyberspace/harnesses")).unwrap();
         std::fs::create_dir_all(dir.path().join("me")).unwrap();
         Self {
             dir,
@@ -117,7 +117,7 @@ impl Deck {
         p.to_str().unwrap().to_owned()
     }
 
-    /// Where seeds and workdirs go, never `~/cyberdeck`.
+    /// Where seeds and workdirs go, never `~/cyberspace`.
     fn work_root(&self) -> PathBuf {
         std::fs::canonicalize(self.dir.path())
             .unwrap()
@@ -185,7 +185,7 @@ impl Deck {
         let bin = self.dir.path().join("bin").join(id);
         std::fs::write(&bin, format!("#!/bin/sh\n{script}")).unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let dir = self.dir.path().join("config/cyberdeck/harnesses");
+        let dir = self.dir.path().join("config/cyberspace/harnesses");
         let manifest = format!(
             "id = \"{id}\"\nname = \"Fake {id}\"\nbinary = \"{id}\"\nversion = [\"{id}\", \"--version\"]\n\
              install = {{ manual = \"true\" }}\nlogin = [\"{id}\"]\nmodels = [\"m1\"]\nenv = {{ FAKE_MODE = \"on\" }}\n{manifest_extra}"
@@ -2605,10 +2605,10 @@ fn uninstall_refuses_a_root_without_the_marker_and_deletes_a_marked_one() {
     let out = uninstall(&["--yes"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains(".cyberdeck-root"), "{err}");
+    assert!(err.contains(".cyberspace-root"), "{err}");
     assert!(root.join("notes.txt").exists() && deck.sock().exists());
 
-    std::fs::write(root.join(".cyberdeck-root"), "cyberdeck\n").unwrap();
+    std::fs::write(root.join(".cyberspace-root"), "cyberspace\n").unwrap();
     let out = uninstall(&[]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
@@ -2640,8 +2640,8 @@ fn uninstall_refuses_a_root_without_the_marker_and_deletes_a_marked_one() {
 fn an_old_home_moves_into_the_root_when_the_deck_first_uses_it() {
     let deck = Deck::new();
     let me = deck.dir.path().join("me");
-    let root = me.join("cyberdeck");
-    let old = me.join(".cyberdeck");
+    let root = me.join("cyberspace");
+    let old = me.join(".cyberspace");
     std::fs::create_dir_all(old.join("tasks/T-3")).unwrap();
     std::fs::write(old.join("config.toml"), "[queue]\nconcurrency = 2\n").unwrap();
     let host_mode = || {
@@ -3432,7 +3432,7 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
     std::fs::create_dir_all(&odd).unwrap();
     let victim = me.join("victim.txt");
     std::fs::write(&victim, "keep").unwrap();
-    std::os::unix::fs::symlink(&victim, odd.join("cyberdeck-voice.ts")).unwrap();
+    std::os::unix::fs::symlink(&victim, odd.join("cyberspace-voice.ts")).unwrap();
     std::fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
@@ -3450,8 +3450,8 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
         .voice_install()
         .unwrap()
         .text;
-    let main = omp.join("agent/extensions/cyberdeck-voice.ts");
-    let work = omp.join("profiles/work/agent/extensions/cyberdeck-voice.ts");
+    let main = omp.join("agent/extensions/cyberspace-voice.ts");
+    let work = omp.join("profiles/work/agent/extensions/cyberspace-voice.ts");
     for file in [&main, &work] {
         assert_eq!(
             std::fs::read_to_string(file).unwrap(),
@@ -3465,7 +3465,7 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
     assert_eq!(mode(&omp.join("agent/extensions")), 0o700);
     assert_eq!(mode(&omp.join("profiles/work/agent")), 0o700);
     assert_ne!(mode(&omp), 0o700, "a folder that existed keeps its mode");
-    let link = std::fs::symlink_metadata(odd.join("cyberdeck-voice.ts")).unwrap();
+    let link = std::fs::symlink_metadata(odd.join("cyberspace-voice.ts")).unwrap();
     assert!(link.file_type().is_symlink());
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
     let log = std::fs::read_to_string(deck.home().join("logs/serve.log")).unwrap();
@@ -3477,7 +3477,7 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
     deck.serve();
     assert!(!main.exists() && !work.exists());
     assert!(omp.join("agent/extensions").is_dir(), "folders stay");
-    assert!(std::fs::symlink_metadata(odd.join("cyberdeck-voice.ts")).is_ok());
+    assert!(std::fs::symlink_metadata(odd.join("cyberspace-voice.ts")).is_ok());
 }
 
 #[test]

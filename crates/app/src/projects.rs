@@ -185,7 +185,7 @@ fn sort_skipped(skipped: &[(String, bool)], policy: &Policy) -> (Vec<String>, Ve
     let mut secrets = Vec::new();
     let mut dependencies = Vec::new();
     let Ok(shadow) = tempfile::Builder::new()
-        .prefix("cyberdeck-preflight-")
+        .prefix("cyberspace-preflight-")
         .tempdir()
     else {
         return (secrets, dependencies);

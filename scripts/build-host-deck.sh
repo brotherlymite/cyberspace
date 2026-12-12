@@ -5,7 +5,7 @@
 # .sha256 file that the app checks before and after the copy.
 #
 # The app looks for host-bin next to its own program, or in the folder
-# named by CYBERDECK_HOST_BIN.
+# named by CYBERSPACE_HOST_BIN.
 #
 # This script installs nothing. It names the tools that are missing.
 set -eu

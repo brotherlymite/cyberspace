@@ -1,5 +1,5 @@
 //! Safety snapshots (SPEC 9.10): the uncommitted state of a work tree,
-//! kept under `refs/cyberdeck/snap/<workspace>/<unix-seconds>`.
+//! kept under `refs/cyberspace/snap/<workspace>/<unix-seconds>`.
 //!
 //! A snapshot uses a private index in a temporary folder, so `HEAD`, the
 //! real index, branches and files never change. Nothing is pushed.
@@ -16,14 +16,14 @@ use crate::repo::{Git, commit_of};
 use crate::run::GitCmd;
 
 /// Where snapshot refs live.
-const SNAP_REFS: &str = "refs/cyberdeck/snap";
+const SNAP_REFS: &str = "refs/cyberspace/snap";
 
 /// Longest workspace id, as in `deck_proto`.
 const MAX_WORKSPACE: usize = 64;
 
 /// Name and address on snapshot commits.
-const NAME: &str = "Cyberdeck";
-const EMAIL: &str = "cyberdeck@localhost";
+const NAME: &str = "Cyberspace";
+const EMAIL: &str = "cyberspace@localhost";
 
 /// How many later seconds are tried when a snapshot ref for this second
 /// already exists.
@@ -36,7 +36,7 @@ const INDEX_CONFIG: [&str; 1] = ["core.splitIndex=false"];
 impl Git {
     /// Records the uncommitted state of `worktree` (tracked changes and new
     /// files that are not ignored) as a commit on top of `HEAD`, kept under
-    /// `refs/cyberdeck/snap/<workspace>/<unix-seconds>`. Returns that ref,
+    /// `refs/cyberspace/snap/<workspace>/<unix-seconds>`. Returns that ref,
     /// or `None` when nothing differs from `HEAD`. `worktree` must be a work
     /// tree of this repo.
     pub fn snapshot(&self, worktree: &Path, workspace: &str) -> Result<Option<String>, GitError> {
@@ -46,7 +46,7 @@ impl Git {
 
         // Mode 0700 from the start: tempfile's default for folders is 0777 less the umask.
         let temp = tempfile::Builder::new()
-            .prefix("cyberdeck-snap-")
+            .prefix("cyberspace-snap-")
             .permissions(Permissions::from_mode(0o700))
             .tempdir()
             .map_err(|source| GitError::Io {
@@ -79,7 +79,7 @@ impl Git {
             return Ok(None);
         }
 
-        let message = format!("cyberdeck snapshot {workspace}");
+        let message = format!("cyberspace snapshot {workspace}");
         let mut commit_tree = GitCmd::new(&dir, "commit-tree")
             .args(["--no-gpg-sign", "-m", &message])
             .env("GIT_AUTHOR_NAME", NAME)
@@ -180,14 +180,14 @@ mod tests {
     #[test]
     fn snapshot_ref_names_are_read() {
         assert_eq!(
-            snapshot_time("refs/cyberdeck/snap/ws-1/1700000000"),
+            snapshot_time("refs/cyberspace/snap/ws-1/1700000000"),
             Some(1_700_000_000)
         );
-        assert_eq!(snapshot_time("refs/cyberdeck/snap/ws-1/17x"), None);
-        assert_eq!(snapshot_time("refs/cyberdeck/snap/ws-1/"), None);
-        assert_eq!(snapshot_time("refs/cyberdeck/snap/WS/1"), None);
-        assert_eq!(snapshot_time("refs/cyberdeck/snap/a/b/1"), None);
-        assert_eq!(snapshot_time("refs/cyberdeck/snapx/a/1"), None);
+        assert_eq!(snapshot_time("refs/cyberspace/snap/ws-1/17x"), None);
+        assert_eq!(snapshot_time("refs/cyberspace/snap/ws-1/"), None);
+        assert_eq!(snapshot_time("refs/cyberspace/snap/WS/1"), None);
+        assert_eq!(snapshot_time("refs/cyberspace/snap/a/b/1"), None);
+        assert_eq!(snapshot_time("refs/cyberspace/snapx/a/1"), None);
         assert_eq!(snapshot_time("refs/heads/a/1"), None);
     }
 }

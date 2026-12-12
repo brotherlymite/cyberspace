@@ -1,7 +1,7 @@
 //! The host's tools and its one folder (SPEC 19).
 //!
 //! Everything the deck puts on a host lives under one folder, the root
-//! (`~/cyberdeck` by default): the `deck` program, deckd's state, project
+//! (`~/cyberspace` by default): the `deck` program, deckd's state, project
 //! seeds, workdirs, task files and the runtimes the deck installs. Deleting
 //! that folder removes the deck from the host; [`SweepItem`]s name what can
 //! go while the deck runs.

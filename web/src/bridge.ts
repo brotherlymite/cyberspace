@@ -9,7 +9,7 @@ const tauri = window.__TAURI__;
 export const inTauri = Boolean(tauri?.core?.invoke && tauri?.event?.listen);
 
 export function invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
-  if (!tauri) return Promise.reject(new Error('not running inside the Cyberdeck app'));
+  if (!tauri) return Promise.reject(new Error('not running inside the Cyberspace app'));
   return tauri.core.invoke(cmd, args);
 }
 
@@ -19,12 +19,12 @@ export function deckCall(req: Request): Promise<unknown> {
 }
 
 export function listen(event: string, fn: (payload: unknown) => void): Promise<() => void> {
-  if (!tauri) return Promise.reject(new Error('not running inside the Cyberdeck app'));
+  if (!tauri) return Promise.reject(new Error('not running inside the Cyberspace app'));
   return tauri.event.listen(event, (e) => fn(e.payload));
 }
 
 export function termChannel(onMessage: (m: unknown) => void): TauriChannel {
-  if (!tauri) throw new Error('not running inside the Cyberdeck app');
+  if (!tauri) throw new Error('not running inside the Cyberspace app');
   const ch = new tauri.core.Channel();
   ch.onmessage = onMessage;
   return ch;

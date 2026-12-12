@@ -895,7 +895,7 @@ fn the_browser_sign_in_takes_the_address_you_paste() {
         )),
         "{url}"
     );
-    assert!(url.contains("code_challenge_method=S256") && url.contains("originator=cyberdeck"));
+    assert!(url.contains("code_challenge_method=S256") && url.contains("originator=cyberspace"));
     assert!(
         ask.instructions
             .unwrap()
@@ -963,7 +963,7 @@ fn a_turn_calls_the_codex_backend_with_tools_and_answers() {
         Some(format!("Bearer {}", access_token(1)).as_str())
     );
     assert_eq!(header(headers, "chatgpt-account-id"), Some("acct-42"));
-    assert_eq!(header(headers, "originator"), Some("cyberdeck"));
+    assert_eq!(header(headers, "originator"), Some("cyberspace"));
     assert_eq!(header(headers, "accept"), Some("text/event-stream"));
     let calls = fake.model_calls();
     let body = &calls[0];

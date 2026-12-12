@@ -40,11 +40,11 @@ const MAX_OUTPUT: usize = 64 * 1024;
 /// The longest line kept from ssh's stderr for a message.
 const MAX_REASON: usize = 300;
 /// The deck's root folder on the host when its program lives elsewhere:
-/// `~/cyberdeck`, from your home there.
-pub const DEFAULT_ROOT: &str = "cyberdeck";
+/// `~/cyberspace`, from your home there.
+pub const DEFAULT_ROOT: &str = "cyberspace";
 /// The deck path on the host when the settings name none: the program in
 /// the root folder.
-pub const DEFAULT_DECK: &str = "cyberdeck/bin/deck";
+pub const DEFAULT_DECK: &str = "cyberspace/bin/deck";
 /// Where the deck went before it had a root folder. A saved setting may
 /// still name it; installing the deck moves it to [`DEFAULT_DECK`].
 pub const LEGACY_DECK: &str = ".local/bin/deck";
@@ -184,9 +184,9 @@ impl RemotePath {
         }
     }
 
-    /// The root folder the program names: `<…>/cyberdeck` for a program in
-    /// `<…>/cyberdeck/bin`, which the install marks so `deck` takes it as
-    /// its root. Other paths name none, and `deck` uses `~/cyberdeck`; the
+    /// The root folder the program names: `<…>/cyberspace` for a program in
+    /// `<…>/cyberspace/bin`, which the install marks so `deck` takes it as
+    /// its root. Other paths name none, and `deck` uses `~/cyberspace`; the
     /// app never marks a folder it did not name, such as `~/.local`.
     pub fn root(&self) -> Option<&str> {
         let (root, bin) = self.parent().rsplit_once('/')?;
@@ -194,7 +194,7 @@ impl RemotePath {
         (bin == "bin" && name == Some(DEFAULT_ROOT)).then_some(root)
     }
 
-    /// The deck's root folder on the host: [`Self::root`], else `~/cyberdeck`.
+    /// The deck's root folder on the host: [`Self::root`], else `~/cyberspace`.
     pub fn root_or_default(&self) -> &str {
         self.root().unwrap_or(DEFAULT_ROOT)
     }
@@ -374,11 +374,11 @@ pub fn program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/usr/bin/ssh"))
 }
 
-/// The deck's home on the laptop: `DECK_HOME` when set, else `~/.cyberdeck`.
+/// The deck's home on the laptop: `DECK_HOME` when set, else `~/.cyberspace`.
 pub fn deck_home(home: &Path) -> PathBuf {
     match std::env::var_os("DECK_HOME") {
         Some(h) if Path::new(&h).is_absolute() => PathBuf::from(h),
-        _ => home.join(".cyberdeck"),
+        _ => home.join(".cyberspace"),
     }
 }
 
@@ -665,7 +665,7 @@ mod tests {
         Target::new(
             Host::parse(host).unwrap(),
             config.map(PathBuf::from),
-            PathBuf::from("/home/me/.cyberdeck/ssh"),
+            PathBuf::from("/home/me/.cyberspace/ssh"),
         )
     }
 
@@ -692,7 +692,7 @@ mod tests {
                 "-o",
                 "ControlMaster=auto",
                 "-o",
-                "ControlPath=/home/me/.cyberdeck/ssh/%C",
+                "ControlPath=/home/me/.cyberspace/ssh/%C",
                 "-o",
                 "ControlPersist=10m",
                 "-o",
@@ -702,7 +702,7 @@ mod tests {
                 "-T",
                 "--",
                 "vps",
-                "cyberdeck/bin/deck attach",
+                "cyberspace/bin/deck attach",
             ]
         );
     }
@@ -758,10 +758,10 @@ mod tests {
                 .find(|a| a.starts_with("ControlPath="))
                 .unwrap()
         };
-        assert_eq!(path(&base), "ControlPath=/home/me/.cyberdeck/ssh/%C");
+        assert_eq!(path(&base), "ControlPath=/home/me/.cyberspace/ssh/%C");
         assert_eq!(
             path(&base.in_slot(&lease)),
-            "ControlPath=/home/me/.cyberdeck/ssh/%C-1"
+            "ControlPath=/home/me/.cyberspace/ssh/%C-1"
         );
     }
 
@@ -777,7 +777,7 @@ mod tests {
     #[test]
     fn a_control_folder_ssh_would_misread_is_refused() {
         for control in [
-            "/home/my user/.cyberdeck/ssh",
+            "/home/my user/.cyberspace/ssh",
             "/home/100%/ssh",
             "relative/ssh",
         ] {
@@ -833,7 +833,7 @@ mod tests {
         for good in [
             ".local/bin/deck",
             "bin/deck",
-            "/opt/cyberdeck/deck",
+            "/opt/cyberspace/deck",
             "/deck",
             "a+b/deck_2",
         ] {
@@ -857,24 +857,24 @@ mod tests {
         ] {
             assert!(RemotePath::parse(bad).is_err(), "{bad:?}");
         }
-        assert_eq!(RemotePath::default().parent(), "cyberdeck/bin");
-        assert_eq!(RemotePath::default().root(), Some("cyberdeck"));
+        assert_eq!(RemotePath::default().parent(), "cyberspace/bin");
+        assert_eq!(RemotePath::default().root(), Some("cyberspace"));
         let root = |p: &str| RemotePath::parse(p).unwrap().root().map(str::to_owned);
         assert_eq!(
-            root("/srv/cyberdeck/bin/deck").as_deref(),
-            Some("/srv/cyberdeck")
+            root("/srv/cyberspace/bin/deck").as_deref(),
+            Some("/srv/cyberspace")
         );
         // Folders the deck does not own never become its root.
         for other in [
             LEGACY_DECK,
             "bin/deck",
             "/usr/local/bin/deck",
-            "cyberdeck/deck",
+            "cyberspace/deck",
         ] {
             assert_eq!(root(other), None, "{other}");
             assert_eq!(
                 RemotePath::parse(other).unwrap().root_or_default(),
-                "cyberdeck"
+                "cyberspace"
             );
         }
         assert_eq!(RemotePath::parse("/deck").unwrap().parent(), "/");
@@ -959,7 +959,7 @@ mod tests {
     #[test]
     fn the_control_folder_is_private() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join(".cyberdeck");
+        let home = tmp.path().join(".cyberspace");
         std::fs::create_dir_all(home.join("ssh")).unwrap();
         std::fs::set_permissions(home.join("ssh"), Permissions::from_mode(0o755)).unwrap();
         let dir = control_dir(&home).unwrap();

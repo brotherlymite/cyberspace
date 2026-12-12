@@ -45,7 +45,7 @@ use crate::work::remove_below;
 /// The archive format this deck writes, and the newest it reads.
 const FORMAT: u32 = 1;
 /// The first word of the manifest.
-const MAGIC: &str = "cyberdeck-backup";
+const MAGIC: &str = "cyberspace-backup";
 const MANIFEST: &str = "manifest";
 const HOME: &str = "home";
 const TASKS: &str = "tasks";

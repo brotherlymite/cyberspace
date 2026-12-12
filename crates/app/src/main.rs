@@ -1,4 +1,4 @@
-//! Cyberdeck: the window around deckd (SPEC 6, 13, 22). The core here keeps
+//! Cyberspace: the window around deckd (SPEC 6, 13, 22). The core here keeps
 //! the link to deckd, runs the live terminals and does laptop git. The
 //! webview only reaches it through the commands below.
 //!
@@ -762,7 +762,7 @@ async fn host_uninstall(app: State<'_, App>, remove_mutagen: bool) -> Result<(),
 
 /// Save the deck's state on the host in the settings to this laptop (SPEC
 /// 19): tasks, schedules, manager history, settings and secrets, as a file
-/// in `~/.cyberdeck/backups`. Returns its name and size.
+/// in `~/.cyberspace/backups`. Returns its name and size.
 #[tauri::command]
 async fn host_backup(app: State<'_, App>) -> Result<host::SavedBackup, String> {
     let home = app.home.clone();
@@ -916,7 +916,7 @@ fn main() -> ExitCode {
     match started {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Cyberdeck could not start: {e}");
+            eprintln!("Cyberspace could not start: {e}");
             ExitCode::FAILURE
         }
     }

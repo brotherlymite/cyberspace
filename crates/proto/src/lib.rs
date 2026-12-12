@@ -1,4 +1,4 @@
-//! Wire types shared by the Cyberdeck app, the `deck` CLI and deckd (SPEC 22).
+//! Wire types shared by the Cyberspace app, the `deck` CLI and deckd (SPEC 22).
 //!
 //! One JSON object per line, at most [`MAX_LINE`] bytes.
 //!

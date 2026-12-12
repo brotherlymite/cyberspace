@@ -285,14 +285,14 @@ pub fn screen<'a>(loaded: &'a Loaded, id: &str) -> Option<(&'a ScreenRules, bool
     Some((h.rules.as_ref()?, h.manifest.has_hooks()))
 }
 
-/// The folder where user manifests live: `~/.config/cyberdeck/harnesses`
+/// The folder where user manifests live: `~/.config/cyberspace/harnesses`
 /// (or under `XDG_CONFIG_HOME`).
 pub fn user_dir() -> Option<PathBuf> {
     let base = match std::env::var_os("XDG_CONFIG_HOME") {
         Some(d) if Path::new(&d).is_absolute() => PathBuf::from(d),
         _ => crate::paths::user_home().ok()?.join(".config"),
     };
-    Some(base.join("cyberdeck").join("harnesses"))
+    Some(base.join("cyberspace").join("harnesses"))
 }
 
 /// The full path of `program`: itself when it holds a `/`, else the first

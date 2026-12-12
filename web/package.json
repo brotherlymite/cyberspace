@@ -1,9 +1,9 @@
 {
-  "name": "cyberdeck-web",
+  "name": "cyberspace-web",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "The Cyberdeck window: plain HTML, CSS and TypeScript with no runtime dependencies.",
+  "description": "The Cyberspace window: plain HTML, CSS and TypeScript with no runtime dependencies.",
   "type": "module",
   "scripts": {
     "build": "tsc -p . && node scripts/copy-static.ts",

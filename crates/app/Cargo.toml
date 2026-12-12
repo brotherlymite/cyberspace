@@ -1,6 +1,6 @@
 [package]
-name = "cyberdeck"
-description = "The Cyberdeck window: a Tauri 2 shell around deckd, terminals and laptop git"
+name = "cyberspace"
+description = "The Cyberspace window: a Tauri 2 shell around deckd, terminals and laptop git"
 version.workspace = true
 license.workspace = true
 edition.workspace = true

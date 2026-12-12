@@ -1170,7 +1170,7 @@ mod tests {
             alpha: Endpoint::Local(laptop.to_path_buf()),
             beta: Endpoint::Ssh {
                 host: host.to_owned(),
-                path: "~/cyberdeck/work/ws-1".to_owned(),
+                path: "~/cyberspace/work/ws-1".to_owned(),
             },
             mode: SyncMode::TwoWaySafe,
             policy: &policy,

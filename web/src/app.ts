@@ -103,7 +103,7 @@ const MAX_WIRE_NOTES = 100;
 /** Past this many tiles the Wall bar shows Tidy as its main action. */
 const CROWDED = 12;
 /** Where the window keeps its walls, for each place the panes run. */
-const WALLS_KEY = 'cyberdeck.walls';
+const WALLS_KEY = 'cyberspace.walls';
 
 type View = 'wall' | 'focus';
 
@@ -1015,7 +1015,7 @@ export class App {
       case 'none':
         return {
           title: 'Not linked',
-          text: 'This page runs outside the Cyberdeck app, so it cannot reach deckd. Open it from the app.',
+          text: 'This page runs outside the Cyberspace app, so it cannot reach deckd. Open it from the app.',
         };
       case 'connecting':
         return { title: 'Connecting', text: detail ? cleanLine(detail, 300) : 'Starting deckd and linking to it…' };
@@ -1124,7 +1124,7 @@ export class App {
 
   /** The empty state while there is no deck to show, the same on both screens. Null once linked. */
   private linkBlank(what: string): { title: string; text: string } | null {
-    if (!this.link) return { title: 'Not linked', text: 'There is no deck to show. Open Cyberdeck from the app.' };
+    if (!this.link) return { title: 'Not linked', text: 'There is no deck to show. Open Cyberspace from the app.' };
     if (this.store.boot === null) {
       return { title: this.link.state === 'down' ? 'Link down' : 'Connecting', text: `The ${what} show up once the app reaches deckd.` };
     }

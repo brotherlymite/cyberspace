@@ -1,7 +1,7 @@
-// Cyberdeck voice for omp (SPEC 13.8).
+// Cyberspace voice for omp (SPEC 13.8).
 //
-// On a Cyberdeck VPS, deckd writes this file into omp's user extension
-// folder. It makes omp's own `/live` talk through the Cyberdeck window's mic
+// On a Cyberspace VPS, deckd writes this file into omp's user extension
+// folder. It makes omp's own `/live` talk through the Cyberspace window's mic
 // and speaker on your laptop: the window's WebRTC peer sends an SDP offer
 // through deckd, and omp signals the call with its own sign-in. omp opens no
 // mic or speaker on this host; audio flows between the window and OpenAI.
@@ -67,7 +67,7 @@ const PANE = /^p[1-9][0-9]{0,11}$/;
 const CALL = /^c[0-9a-f]{16}$/;
 const PHASES: Record<string, true> = { connecting: true, listening: true, working: true, speaking: true, muted: true, error: true };
 /** One link per omp process: other sessions in the same process (subagents) stay out. */
-const HUB = Symbol.for("cyberdeck.pane-voice");
+const HUB = Symbol.for("cyberspace.pane-voice");
 
 function record(v: unknown): Record<string, unknown> | undefined {
 	return typeof v === "object" && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v)) : undefined;
@@ -82,7 +82,7 @@ function plainSdp(v: unknown): v is string {
 	return typeof v === "string" && v.length <= MAX_SDP && v.startsWith("v=0") && /^[\r\n\x20-\x7e]*$/.test(v);
 }
 
-export default function cyberdeckVoice(pi: Api): void {
+export default function cyberspaceVoice(pi: Api): void {
 	const sock = process.env.DECK_SOCK;
 	const pane = process.env.DECK_PANE;
 	// An absolute socket path that fits a Unix socket address, and a pane id.
@@ -127,7 +127,7 @@ export default function cyberdeckVoice(pi: Api): void {
 	}
 
 	function send(cmd: string, args?: Record<string, unknown>): Promise<string | null> {
-		if (!socket || !linked) return Promise.resolve("Cyberdeck is not linked to this pane.");
+		if (!socket || !linked) return Promise.resolve("Cyberspace is not linked to this pane.");
 		const id = nextId++;
 		socket.write(`${JSON.stringify(args === undefined ? { id, cmd } : { id, cmd, args })}\n`);
 		const { promise, resolve } = Promise.withResolvers<string | null>();
@@ -184,9 +184,9 @@ export default function cyberdeckVoice(pi: Api): void {
 		s.on("close", () => {
 			if (socket === s) socket = undefined;
 			linked = false;
-			for (const resolve of waiting.values()) resolve("The link to Cyberdeck closed.");
+			for (const resolve of waiting.values()) resolve("The link to Cyberspace closed.");
 			waiting.clear();
-			asking?.declined("the link to Cyberdeck closed");
+			asking?.declined("the link to Cyberspace closed");
 			asking = null;
 			// Without deckd nobody can end the window's call: end it here.
 			void hangUp();
@@ -215,7 +215,7 @@ export default function cyberdeckVoice(pi: Api): void {
 		if (typeof id !== "string" || !CALL.test(id)) return;
 		if (frame.event === "pane_voice_offer") {
 			if (!plainSdp(payload?.sdp_offer)) {
-				void send("pane_voice_ended", { call: id, error: "Cyberdeck sent a bad offer." });
+				void send("pane_voice_ended", { call: id, error: "Cyberspace sent a bad offer." });
 				return;
 			}
 			if (!asking) {
@@ -227,7 +227,7 @@ export default function cyberdeckVoice(pi: Api): void {
 		} else if (frame.event === "pane_voice_hangup" && id === call) {
 			const reason = typeof payload?.reason === "string" ? payload.reason.slice(0, MAX_ERROR) : null;
 			void hangUp();
-			notify(reason ? `${reason}.` : "the call was ended from the Cyberdeck window.");
+			notify(reason ? `${reason}.` : "the call was ended from the Cyberspace window.");
 		}
 	}
 
@@ -290,7 +290,7 @@ export default function cyberdeckVoice(pi: Api): void {
 		return err;
 	}
 
-	const lookNote = "asked the Cyberdeck window. Look at this pane's tile there, or click it.";
+	const lookNote = "asked the Cyberspace window. Look at this pane's tile there, or click it.";
 
 	if (typeof pi.registerLiveMedia === "function") {
 		// omp asks this first when `/live` or its live key starts a call.

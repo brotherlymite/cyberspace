@@ -1397,7 +1397,7 @@ mod tests {
         project.stage = ProjectStage::Error;
         project.error = Some("no seed".into());
         project.seed_commit = Some("a".repeat(40));
-        project.seed_folder = Some("/home/me/cyberdeck/projects/pr-1/seed".into());
+        project.seed_folder = Some("/home/me/cyberspace/projects/pr-1/seed".into());
         project.ecosystems = vec!["node".into(), "rust".into()];
         project.updated = 2;
         store.put_project(&project).unwrap();
@@ -1416,7 +1416,7 @@ mod tests {
             id: ws.clone(),
             project: pr.clone(),
             laptop_folder: "/Users/me/api-wt/fix".into(),
-            host_folder: "/home/me/cyberdeck/work/ws-1".into(),
+            host_folder: "/home/me/cyberspace/work/ws-1".into(),
             branch: Some("cd/fix".into()),
             task: Some(TaskId::new(4)),
             sync: Some(SyncReport {

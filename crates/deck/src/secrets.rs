@@ -391,11 +391,11 @@ mod tests {
             Some("123:from the program")
         );
 
-        s.set(TOKEN, "env:CYBERDECK_TEST_UNSET_9").unwrap();
+        s.set(TOKEN, "env:CYBERSPACE_TEST_UNSET_9").unwrap();
         let e = s.get(TOKEN).unwrap_err();
         assert_eq!(
             e,
-            "the Telegram token could not be read: the environment variable CYBERDECK_TEST_UNSET_9 is not set"
+            "the Telegram token could not be read: the environment variable CYBERSPACE_TEST_UNSET_9 is not set"
         );
     }
 

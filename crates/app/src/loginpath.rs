@@ -22,9 +22,9 @@ use std::time::Duration;
 
 /// Marks the PATH in the shell's output, so text that the shell's start
 /// files print is skipped.
-const MARK: &str = "__CYBERDECK_PATH__";
+const MARK: &str = "__CYBERSPACE_PATH__";
 /// The fixed command. Keep `MARK` in step.
-const SCRIPT: &str = r#"printf '\n__CYBERDECK_PATH__%s__CYBERDECK_PATH__\n' "$PATH""#;
+const SCRIPT: &str = r#"printf '\n__CYBERSPACE_PATH__%s__CYBERSPACE_PATH__\n' "$PATH""#;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// More output than this is not read.
 const MAX_OUTPUT: usize = 64 * 1024;
@@ -61,7 +61,7 @@ impl LoginPath {
                 warning: None,
             },
             Err(e) => {
-                eprintln!("cyberdeck: could not read the PATH of your login shell: {e}");
+                eprintln!("cyberspace: could not read the PATH of your login shell: {e}");
                 let home = std::env::var_os("HOME").map(PathBuf::from);
                 Self {
                     path: fallback(&current, home.as_deref()),
@@ -289,10 +289,10 @@ mod tests {
     #[test]
     fn extract_needs_both_marks() {
         assert_eq!(
-            extract(b"motd\n__CYBERDECK_PATH__/a:/b__CYBERDECK_PATH__\n"),
+            extract(b"motd\n__CYBERSPACE_PATH__/a:/b__CYBERSPACE_PATH__\n"),
             Some("/a:/b".into())
         );
-        assert_eq!(extract(b"motd\n__CYBERDECK_PATH__/a:/b"), None);
+        assert_eq!(extract(b"motd\n__CYBERSPACE_PATH__/a:/b"), None);
         assert_eq!(extract(b"nothing"), None);
     }
 

@@ -66,7 +66,7 @@ const MAX_CAPTION: usize = 300;
 /// deck work to deckd. Everything it waits for adds to the time until you
 /// hear an answer, so it answers small talk itself and asks for one quick
 /// look per question.
-const INSTRUCTIONS: &str = "You are the voice of the manager of Cyberdeck, a deck that runs coding agents in tmux panes, with tasks, a queue and schedules. You talk with the owner of the deck.
+const INSTRUCTIONS: &str = "You are the voice of the manager of Cyberspace, a deck that runs coding agents in tmux panes, with tasks, a queue and schedules. You talk with the owner of the deck.
 
 Rules:
 - Speak in one or two short, plain sentences. No lists, no markdown. Never repeat the question.

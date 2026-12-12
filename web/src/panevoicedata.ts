@@ -31,7 +31,7 @@ export interface PaneCallFacts {
 
 /** Where you are when a pane asks for a call. Nothing here reads your keys. */
 export interface Presence {
-  /** The Cyberdeck window has the system's focus. */
+  /** The Cyberspace window has the system's focus. */
   windowFocused: boolean;
   /** The focused tile, if any. */
   focused: PaneId | null;

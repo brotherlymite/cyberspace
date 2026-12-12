@@ -45,7 +45,7 @@ No server? The whole deck also runs on your laptop.
 
 **Keep your code and data**
 - **Sync:** every change flows both ways between the VPS and your laptop through Mutagen. Secrets and heavy folders (`.env`, keys, `node_modules`, `.venv`, `target`) stay on the laptop.
-- **Your git:** Cyberdeck never commits, pushes or merges, and the VPS has no git. You review and commit on your laptop.
+- **Your git:** Cyberspace never commits, pushes or merges, and the VPS has no git. You review and commit on your laptop.
 - **Backups:** save your tasks, schedules and settings from the VPS to your laptop, and restore them on a new VPS.
 
 ---
@@ -55,7 +55,7 @@ No server? The whole deck also runs on your laptop.
 ```mermaid
 flowchart LR
   subgraph L["Laptop"]
-    App["Cyberdeck app"]
+    App["Cyberspace app"]
     Git[("Your repos")]
   end
   subgraph V["VPS"]
@@ -83,7 +83,7 @@ There are three parts:
 |---|---|
 | **Link** | JSON lines over `ssh -T host deck attach` into deckd's Unix socket. A version handshake runs first, it reconnects on its own, and it replays any events you missed. |
 | **Terminals** | Each tile is `ssh -tt host deck pane-attach <pane>` in a PTY, drawn by xterm.js. tmux keeps screens and scrollback. |
-| **Agents** | Each agent runs in its own session of a private tmux server (`tmux -L cyberdeck`), so it survives app, link and deckd restarts. |
+| **Agents** | Each agent runs in its own session of a private tmux server (`tmux -L cyberspace`), so it survives app, link and deckd restarts. |
 | **Lamps** | Built from the agent's own hooks (`deck state …`), rules that read its screen, and its exit code. |
 | **Manifests** | One TOML file per agent CLI: start, resume and headless commands, models and efforts, permission flags, hooks, screen rules, usage. |
 | **Store** | One SQLite file on the host. |
@@ -107,7 +107,7 @@ You need:
 git clone https://github.com/brotherlymite/cyberspace.git
 cd cyberspace
 npm --prefix web ci && npm --prefix web run build     # the window
-cargo build --release -p deck -p cyberdeck            # the app and deck
+cargo build --release -p deck -p cyberspace           # the app and deck
 ```
 
 For VPS mode, also build the Linux `deck` that the app copies to your server:
@@ -117,12 +117,13 @@ brew install zig mutagen-io/mutagen/mutagen
 cargo install --locked cargo-zigbuild --version 0.21.8
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 sh scripts/build-host-deck.sh                         # writes host-bin/
+export CYBERSPACE_HOST_BIN="$PWD/host-bin"
 ```
 
 Run it:
 
 ```sh
-./target/release/cyberdeck
+./target/release/cyberspace
 ```
 
 ## Set up a VPS
@@ -137,7 +138,7 @@ Run it:
 3. **Set up the server:** follow the checklist on the same screen. Each step is one button: system basics (tmux, curl), **Install deck**, an optional systemd service, then your agent CLIs, with **Install** and **Sign in**.
 4. **Add a project:** press `Ctrl+Space` then `n`, pick a repo, **Add project**. You see what will sync and what stays home, and then it's ready.
 
-Everything the deck puts on the server lives in `~/cyberdeck`. **Uninstall from VPS** removes it. When the app updates, click **Update deck on the VPS** in the banner.
+Everything the deck puts on the server lives in `~/cyberspace`. **Uninstall from VPS** removes it. When the app updates, click **Update deck on the VPS** in the banner.
 
 > **Local mode:** choose **This laptop** in Settings instead. Agents run in tmux on your laptop, with no VPS and no sync.
 
@@ -182,19 +183,19 @@ The leader key is `Ctrl+Space`, then press one key:
 Most settings are in the app. Behind them are plain files:
 
 ```toml
-# Laptop: ~/.config/cyberdeck/config.toml
+# Laptop: ~/.config/cyberspace/config.toml
 mode = "remote"              # or "local"
 [remote]
 host = "myvps"               # an ssh Host, or user@host
 ```
 
 ```toml
-# VPS: ~/cyberdeck/home/config.toml   (local mode: ~/.cyberdeck/config.toml)
+# VPS: ~/cyberspace/home/config.toml   (local mode: ~/.cyberspace/config.toml)
 [queue]
 concurrency = 1              # queued tasks that run at once
 ```
 
-**Environment variables:** `CYBERDECK_DECK` sets where the `deck` binary is, `CYBERDECK_HOST_BIN` sets where the Linux builds are, and `DECK_HOME` sets deckd's data folder.
+**Environment variables:** `CYBERSPACE_DECK` sets where the `deck` binary is, `CYBERSPACE_HOST_BIN` sets where the Linux builds are, and `DECK_HOME` sets deckd's data folder.
 
-**Add an agent CLI:** copy a file from `harnesses/` to `~/.config/cyberdeck/harnesses/<name>.toml` on the host, edit its commands, and check it with `deck doctor`. No rebuild is needed.
+**Add an agent CLI:** copy a file from `harnesses/` to `~/.config/cyberspace/harnesses/<name>.toml` on the host, edit its commands, and check it with `deck doctor`. No rebuild is needed.
 

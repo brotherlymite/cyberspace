@@ -68,7 +68,7 @@ remaining_fraction = "/amount/remainingFraction"
 resets_at = "/window/resetsAt"
 
 [voice]
-# omp's own /live (and its live key) talks through the Cyberdeck window's
+# omp's own /live (and its live key) talks through the Cyberspace window's
 # mic and speaker: on a VPS deckd writes this extension into omp's user
 # extension folder, <agent folder>/extensions, for omp's agent folder and
 # each named profile's (~/.omp/profiles/<name>/agent), and removes it on a
@@ -76,6 +76,6 @@ resets_at = "/window/resetsAt"
 # and opens no audio device on the host (SPEC 13.8). Rules from omp 19.5's
 # pi-utils/src/dirs.ts.
 extension = "omp-voice.ts"
-install_as = "extensions/cyberdeck-voice.ts"
+install_as = "extensions/cyberspace-voice.ts"
 dirs = ["~/.omp/agent", "~/.omp/profiles/*/agent"]
 dir_env = "PI_CODING_AGENT_DIR"

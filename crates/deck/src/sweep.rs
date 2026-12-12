@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn the_scan_lists_leftovers_and_idle_workdirs_but_nothing_in_use() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = fs::canonicalize(tmp.path()).unwrap().join("cyberdeck");
+        let root = fs::canonicalize(tmp.path()).unwrap().join("cyberspace");
         let w = |rel: &str| root.join(rel);
         put(&w("work/ws-1/a.txt"), "orphan"); // no workspace
         put(&w("work/ws-2/b.txt"), "idle!"); // a workspace, 8 days quiet

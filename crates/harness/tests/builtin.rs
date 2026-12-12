@@ -304,7 +304,7 @@ fn permission_defaults_and_fallbacks() {
 fn claude_hooks_render_as_json_with_the_quoted_deck_path() {
     let reg = builtins();
     let claude = &reg.get("claude").unwrap().manifest;
-    let deck = "/Users/ann o'neil/.cyberdeck/bin/deck";
+    let deck = "/Users/ann o'neil/.cyberspace/bin/deck";
     let text = claude.render_hooks(deck).unwrap().unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).expect("valid JSON");
 
@@ -314,7 +314,7 @@ fn claude_hooks_render_as_json_with_the_quoted_deck_path() {
             .unwrap()
             .to_owned()
     };
-    let quoted = r"'/Users/ann o'\''neil/.cyberdeck/bin/deck'";
+    let quoted = r"'/Users/ann o'\''neil/.cyberspace/bin/deck'";
     assert_eq!(
         command("UserPromptSubmit"),
         format!("{quoted} state working --session-field session_id")
@@ -755,7 +755,7 @@ fn omp_ships_a_voice_extension_for_its_user_extension_folders_and_no_flag() {
     let reg = builtins();
     let m = &reg.get("omp").unwrap().manifest;
     let v = m.voice_install().expect("omp ships a voice extension");
-    assert_eq!(v.install_as, "extensions/cyberdeck-voice.ts");
+    assert_eq!(v.install_as, "extensions/cyberspace-voice.ts");
     assert_eq!(v.dirs, ["~/.omp/agent", "~/.omp/profiles/*/agent"]);
     assert_eq!(v.dir_env, Some("PI_CODING_AGENT_DIR"));
     assert!(v.text.contains("pane_voice_register"), "the shipped file");

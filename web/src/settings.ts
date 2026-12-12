@@ -48,9 +48,9 @@ import {
 
 export const MUTAGEN_INSTALL = 'brew install mutagen-io/mutagen/mutagen';
 /** The deck path on the host when the field is blank, relative to the ssh login folder. */
-const DECK_DEFAULT = 'cyberdeck/bin/deck';
+const DECK_DEFAULT = 'cyberspace/bin/deck';
 /** The folder name when nothing has told the real one yet. */
-const ROOT_DEFAULT = '~/cyberdeck';
+const ROOT_DEFAULT = '~/cyberspace';
 /** The most paths one Clean up deletes (deck-proto's MAX_SWEEP). */
 const MAX_SWEEP = 200;
 
@@ -1222,7 +1222,7 @@ export class SettingsScreen {
         { class: 'tp-row' },
         btn(
           this.busy === 'backup' ? 'Backing up…' : 'Back up now',
-          saved ? `Copy the deck's state on ${host} to ~/.cyberdeck/backups; the file holds secrets and only you can read it` : 'Save the host first',
+          saved ? `Copy the deck's state on ${host} to ~/.cyberspace/backups; the file holds secrets and only you can read it` : 'Save the host first',
           () => void this.backUp(),
           off,
           'btn btn-small btn-primary',

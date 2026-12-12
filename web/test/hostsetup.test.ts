@@ -37,7 +37,7 @@ const goodReport: HostReport = {
   tmux_version: '3.4',
   deck_version: '0.1.0',
   root_exists: true,
-  root: '~/cyberdeck',
+  root: '~/cyberspace',
   package_manager: 'apt',
   service: true,
 };
@@ -80,8 +80,8 @@ test('sweep_delete answers the bytes freed, a whole number from 0', () => {
 
 test('host tests carry the folder, the package manager and the service', () => {
   assert.deepEqual(
-    parseHostReport({ ok: true, os: 'Linux', arch: 'aarch64', tmux_version: '3.4', root_exists: true, root: '~/cyberdeck', package_manager: 'dnf', service: true }),
-    { ok: true, os: 'Linux', arch: 'aarch64', tmux_version: '3.4', root_exists: true, root: '~/cyberdeck', package_manager: 'dnf', service: true },
+    parseHostReport({ ok: true, os: 'Linux', arch: 'aarch64', tmux_version: '3.4', root_exists: true, root: '~/cyberspace', package_manager: 'dnf', service: true }),
+    { ok: true, os: 'Linux', arch: 'aarch64', tmux_version: '3.4', root_exists: true, root: '~/cyberspace', package_manager: 'dnf', service: true },
   );
   // A failed test sends an empty root: it is left out.
   assert.deepEqual(parseHostReport({ ok: false, reason: 'timed out', root_exists: false, root: '', package_manager: null, service: false }), {
@@ -96,7 +96,7 @@ test('host tests carry the folder, the package manager and the service', () => {
 });
 
 test('host info needs the root folder, and host_uninstall answers null', () => {
-  assert.equal(parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'x86_64', remote: true, root: '/home/me/cyberdeck', work_root: '/home/me/cyberdeck' }).root, '/home/me/cyberdeck');
+  assert.equal(parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'x86_64', remote: true, root: '/home/me/cyberspace', work_root: '/home/me/cyberspace' }).root, '/home/me/cyberspace');
   refused(() => parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'x86_64', remote: true, work_root: '/w' }), /^host info\.root/);
   // An older deckd sends no home; the terminal then falls back to the root.
   assert.equal(parseHostInfo({ version: '0.1.0', os: 'Linux', arch: 'x86_64', remote: true, root: '/r', work_root: '/r' }).home, '');

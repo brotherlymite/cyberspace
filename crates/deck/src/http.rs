@@ -127,7 +127,7 @@ static AGENT: LazyLock<Agent> = LazyLock::new(|| {
         .http_status_as_error(false)
         // Follow nothing: the answer comes from the host that was asked.
         .max_redirects(0)
-        .user_agent(concat!("cyberdeck/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("cyberspace/", env!("CARGO_PKG_VERSION")))
         .build()
         .new_agent()
 });

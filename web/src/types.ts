@@ -732,7 +732,7 @@ export interface HostReport {
   reason?: string;
   /** The deck's one folder exists on the host. */
   root_exists: boolean;
-  /** The folder as the host test shows it, like `~/cyberdeck`; missing when ssh failed. */
+  /** The folder as the host test shows it, like `~/cyberspace`; missing when ssh failed. */
   root?: string;
   /** The package manager found on the host; null when there is none the deck knows. */
   package_manager: PackageManager | null;

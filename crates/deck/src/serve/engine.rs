@@ -391,7 +391,7 @@ impl Deckd {
         let _ = self.sched_wake.send(());
     }
 
-    /// `<root>/tasks/<id>` (`~/.cyberdeck/tasks/<id>` without a root):
+    /// `<root>/tasks/<id>` (`~/.cyberspace/tasks/<id>` without a root):
     /// logs, prompts and `changes.diff`.
     fn task_dir(&self, id: &TaskId) -> PathBuf {
         self.paths.layout.tasks().join(id.as_str())

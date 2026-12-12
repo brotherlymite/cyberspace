@@ -17,7 +17,8 @@ env:
   RUSTUP_TOOLCHAIN: 1.86.0
 
 jobs:
-  prepare:
+  build-web:
+    name: Build and test the web app
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -29,7 +30,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 24
-      - name: Check, test and build the window
+      - name: Type-check, test and build the web app
         working-directory: web
         run: |
           npm ci
@@ -69,8 +70,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  check:
-    needs: prepare
+  test-rust:
+    name: Lint, test and audit the Rust workspace
+    needs: build-web
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -98,8 +100,9 @@ jobs:
           cargo +stable install --locked cargo-audit --version 0.23.0 --no-default-features
           cargo +stable audit
 
-  vps:
-    needs: prepare
+  build-deck:
+    name: Build deck for Linux
+    needs: build-web
     runs-on: ubuntu-24.04
     steps:
       - *checkout
@@ -123,7 +126,7 @@ jobs:
           retention-days: 7
 
   desktop:
-    needs: [prepare, vps]
+    needs: [build-web, build-deck]
     strategy:
       fail-fast: false
       matrix:
@@ -135,7 +138,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       TARGET: ${{ matrix.target }}
-      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION: ${{ needs.build-web.outputs.version }}
     steps:
       - *checkout
       - *inputs
@@ -144,7 +147,7 @@ jobs:
           name: host-bin
           path: host-bin
       - *linux-deps
-      - name: Build the desktop app and package both VPS binaries
+      - name: Build the desktop app and bundle both Linux builds of deck
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           cargo build --release --locked -p cyberspace --features tauri/custom-protocol
@@ -178,7 +181,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [prepare, check, desktop]
+    needs: [build-web, test-rust, desktop]
     runs-on: ubuntu-24.04
     concurrency: publish-main
     permissions:
@@ -192,7 +195,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.prepare.outputs.version }}
+          VERSION: ${{ needs.build-web.outputs.version }}
         run: |
           packages=(cyberspace-{macos-arm64,macos-x86_64,linux-x86_64,linux-aarch64}.tar.gz)
           sha256sum "${packages[@]}" > SHA256SUMS

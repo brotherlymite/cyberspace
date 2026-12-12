@@ -1,8 +1,8 @@
 <div align="center">
 
-# ◢ CYBERDECK ◣
-
 **Your command deck for AI agents.**
+
+<img width="2560" height="1280" alt="Cyberspace GitHub banner 1280×640" src="https://github.com/user-attachments/assets/5a77064d-5c36-4a3a-975a-115e993585c9" />
 
 *Jack in. Spin up a fleet of coding agents on your own server or locally. Run them, watch them, steer them and talk to them from one window, and get updates on your phone through Telegram.*
 

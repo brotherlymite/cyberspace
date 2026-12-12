@@ -1,0 +1,63 @@
+[
+  {
+    "identifier": "sync_1Ht2UANOzQhoGCmz5oGd8METrYQAcTMFmVrCDBNmg0G",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:15.175887Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/stage",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 1,
+      "files": 3000,
+      "totalFileSize": 13893
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/stage",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 1,
+      "stagingProgress": {
+        "path": "f1807",
+        "receivedSize": 5,
+        "expectedSize": 5,
+        "receivedFiles": 546,
+        "expectedFiles": 3000,
+        "totalReceivedSize": 2530
+      }
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-48",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-48"
+    },
+    "paused": false,
+    "status": "staging-beta"
+  }
+]

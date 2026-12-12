@@ -1,0 +1,21 @@
+[package]
+name = "deck-gitops"
+description = "Git on the laptop for Cyberdeck: repo scan, worktrees, safety snapshots and the project seed"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+deck-proto.workspace = true
+deck-sync.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tempfile = "3.20"
+
+[dev-dependencies]
+tar = { version = "0.4.46", default-features = false }
+
+[lints]
+workspace = true

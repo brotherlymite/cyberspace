@@ -1,0 +1,49 @@
+[
+  {
+    "identifier": "sync_itIIYGgu3LafmuAyAKDxwSZVtKSpzlzyIOttGYR6IAf",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.537675Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/conf",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": false
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/conf",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": false
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-43",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-43"
+    },
+    "paused": true,
+    "status": "disconnected"
+  }
+]

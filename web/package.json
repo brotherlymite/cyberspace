@@ -1,0 +1,16 @@
+{
+  "name": "cyberdeck-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The Cyberdeck window: plain HTML, CSS and TypeScript with no runtime dependencies.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p . && node scripts/copy-static.ts",
+    "check": "tsc -p . --noEmit",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}

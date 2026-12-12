@@ -1,0 +1,10 @@
+name: @xterm/xterm
+version: 5.5.0
+source: https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz
+sha256: bd954fa721872170188cc5d7e83e88db3c83c9a18a4e8d24c2783d26491f59d2
+files: xterm.js (package/lib/xterm.js, UMD build), xterm.css (package/css/xterm.css), xterm.d.ts (package/typings/xterm.d.ts)
+
+Files are copied unchanged. xterm 5.x has no ES module build, so index.html
+loads xterm.js with a plain script tag; it sets the global Terminal.
+LICENSE is copied from package/LICENSE and ships alongside the files above.
+Keep it and the copyright notice in xterm.css. Source maps are not copied.

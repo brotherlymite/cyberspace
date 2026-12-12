@@ -1,0 +1,55 @@
+# Screen rules for omp. omp has no hooks yet, so these rules decide its
+# lamp. Spike S7 measures them on recorded sessions.
+# The highest priority that matches wins. Strings match without regard to
+# case; a regex does only when it starts with (?i).
+
+# A tool call waits for approval: the prompt docks above the composer with
+# Approve, "Approve <tool> for this session" and Deny.
+[[rules]]
+id = "approval-prompt"
+state = "needs_you"
+priority = 90
+region = "bottom_lines(25)"
+line_regex = [
+    '^\s*(?:[❯›>▸]\s*)?Approve\b',
+    '^\s*(?:[❯›>▸]\s*)?Deny\b',
+]
+
+[[rules]]
+id = "usage-limit"
+state = "limit"
+priority = 80
+region = "bottom_lines(10)"
+line_regex = ['(?i)\b(?:usage|rate) limit\b.*\b(?:reached|exceeded|hit|resets?)\b']
+
+# The status line while a turn runs: a spinner and the interrupt hint.
+[[rules]]
+id = "turn-running"
+state = "working"
+priority = 70
+region = "bottom_lines(10)"
+contains = ["esc to interrupt"]
+
+# A braille spinner at the start of a line, then text.
+[[rules]]
+id = "spinner"
+state = "working"
+priority = 65
+region = "bottom_lines(10)"
+line_regex = ['^\s*[\x{2801}-\x{28FF}]\s+\S']
+
+[[rules]]
+id = "turn-failed"
+state = "error"
+priority = 60
+region = "bottom_lines(8)"
+line_regex = ['(?i)^\s*(?:[✗✘×]\s*)?(?:error:\s*)?(?:api error|provider error|request failed)\b']
+
+# The composer: a horizontal rule above or below the input line.
+[[rules]]
+id = "composer"
+state = "idle"
+priority = 10
+region = "bottom_lines(6)"
+regex = ['(?m)^\s*─{8,}\s*$']
+not = ["esc to interrupt"]

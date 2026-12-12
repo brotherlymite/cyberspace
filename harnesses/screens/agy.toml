@@ -1,0 +1,70 @@
+# Screen rules for the Antigravity CLI. agy has no hooks here yet, so these
+# rules decide its lamp. Spike S7 measures them on recorded sessions.
+# The highest priority that matches wins. Strings match without regard to
+# case; a regex does only when it starts with (?i).
+#
+# What agy shows: dialogs replace the prompt box and end with a key-hint
+# row; a running turn shows a braille spinner above the prompt box and
+# "esc to cancel" under it; the idle footer reads "? for shortcuts".
+
+# A tool asks for permission. Key hints: "↑/↓ Navigate · tab Amend · …".
+[[rules]]
+id = "permission-dialog"
+state = "needs_you"
+priority = 90
+region = "bottom_lines(3)"
+contains = ["navigate", "tab amend"]
+
+# The agent asks a question. Key hints: "↑/↓ Navigate · enter Select · esc Skip".
+[[rules]]
+id = "question-dialog"
+state = "needs_you"
+priority = 90
+region = "bottom_lines(3)"
+contains = ["navigate", "esc skip"]
+
+# The trust dialog for a new folder.
+[[rules]]
+id = "trust-dialog"
+state = "needs_you"
+priority = 90
+region = "bottom_lines(10)"
+contains = ["do you trust the contents of this project?"]
+any = ["enter confirm", "trust this folder"]
+
+[[rules]]
+id = "quota-limit"
+state = "limit"
+priority = 80
+region = "bottom_lines(10)"
+line_regex = ['(?i)\b(?:quota|usage limit|rate limit)\b.*\b(?:exceeded|reached|exhausted|resets?)\b']
+
+# "esc to cancel" alone under the prompt box while a turn runs.
+[[rules]]
+id = "turn-running"
+state = "working"
+priority = 70
+region = "bottom_lines(3)"
+line_regex = ['(?i)^[\s─]*esc to cancel\s*$']
+
+# A braille spinner, then an -ing word or a thought summary.
+[[rules]]
+id = "spinner"
+state = "working"
+priority = 65
+region = "bottom_lines(12)"
+line_regex = ['^\s*[\x{2801}-\x{28FF}]+\s+\S']
+
+[[rules]]
+id = "turn-failed"
+state = "error"
+priority = 60
+region = "bottom_lines(8)"
+line_regex = ['(?i)^\s*(?:[✗✘×]\s*)?error:\s*(?:api|request|server|model)\b']
+
+[[rules]]
+id = "prompt-footer"
+state = "idle"
+priority = 10
+region = "bottom_lines(3)"
+contains = ["? for shortcuts"]

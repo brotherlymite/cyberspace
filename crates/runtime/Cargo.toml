@@ -1,0 +1,18 @@
+[package]
+name = "deck-runtime"
+description = "tmux control for deckd: one tmux session for each pane, on a server of its own"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+deck-proto.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

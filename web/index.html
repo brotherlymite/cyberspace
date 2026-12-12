@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cyberdeck</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="css/theme.css">
+  <link rel="stylesheet" href="css/chrome.css">
+  <link rel="stylesheet" href="css/tiles.css">
+  <link rel="stylesheet" href="css/dock.css">
+  <link rel="stylesheet" href="css/dialogs.css">
+  <link rel="stylesheet" href="css/tasks.css">
+  <link rel="stylesheet" href="css/remote.css">
+  <link rel="stylesheet" href="css/manager.css">
+  <!-- xterm 5 ships no ES module build: this sets the global Terminal. Its MIT notice is in xterm.css. -->
+  <script src="vendor/xterm/xterm.js"></script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+<div class="app" id="app">
+
+  <nav class="rail" aria-label="Main">
+    <div class="rail-brand" title="Cyberdeck">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7.5 12 3l8 4.5v9L12 21l-8-4.5Z"/>
+        <path d="M9 9.5h6M9 12h4M9 14.5h6"/>
+      </svg>
+      <span class="rail-label brand-name">Cyberdeck</span>
+    </div>
+    <button class="rail-item is-active" type="button" id="nav-workbench" title="Workbench (Leader w)" aria-current="page">
+      <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="7.5" height="7"/>
+        <rect x="13" y="4.5" width="7.5" height="7"/>
+        <rect x="3.5" y="13.5" width="17" height="6"/>
+      </svg>
+      <span class="rail-label">Workbench</span>
+    </button>
+    <button class="rail-item" type="button" id="nav-tasks" title="Tasks (Leader t)">
+      <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3.5 6.5l1.75 1.75L8.5 5"/>
+        <path d="M3.5 12l1.75 1.75L8.5 10.5"/>
+        <rect x="4" y="15.75" width="4" height="4"/>
+        <path d="M11 6.5h9.5M11 12h9.5M11 17.75h9.5"/>
+      </svg>
+      <span class="rail-label">Tasks</span>
+    </button>
+    <button class="rail-item" type="button" id="nav-settings" title="Settings (Leader ,)">
+      <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10.6 3.5h2.8l.5 2.4 1.6.9 2.3-.8 1.4 2.4-1.8 1.6v1.9l1.8 1.6-1.4 2.4-2.3-.8-1.6.9-.5 2.4h-2.8l-.5-2.4-1.6-.9-2.3.8-1.4-2.4 1.8-1.6V10l-1.8-1.6 1.4-2.4 2.3.8 1.6-.9Z"/>
+        <circle cx="12" cy="12" r="2.6"/>
+      </svg>
+      <span class="rail-label">Settings</span>
+    </button>
+    <div class="rail-foot">
+      <button class="sync-sum" type="button" id="sync-sum" hidden></button>
+      <div class="host" id="host" title="This laptop: not linked">
+        <span class="host-icon">
+          <svg class="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="6" width="14" height="9"/>
+            <path d="M3 18h18"/>
+          </svg>
+          <span class="link-dot" id="link-dot" data-link="none"></span>
+        </span>
+        <span class="rail-label host-text">
+          <span class="host-name" id="host-name">this laptop</span>
+          <span class="micro host-state" id="host-state">not linked</span>
+        </span>
+      </div>
+      <div class="micro rail-version" id="version"></div>
+    </div>
+  </nav>
+
+  <header class="top">
+    <div class="chips" role="group" aria-label="Panes that want you">
+      <button class="chip" type="button" data-lamp="needs_you" title="Needs you">
+        <span class="lamp" data-lamp="needs_you"></span><span class="chip-count">0</span><span class="chip-label sr-only">Needs you</span>
+      </button>
+      <button class="chip" type="button" data-lamp="your_turn" title="Your turn">
+        <span class="lamp" data-lamp="your_turn"></span><span class="chip-count">0</span><span class="chip-label sr-only">Your turn</span>
+      </button>
+      <button class="chip" type="button" data-lamp="error" title="Error">
+        <span class="lamp" data-lamp="error"></span><span class="chip-count">0</span><span class="chip-label sr-only">Error</span>
+      </button>
+      <button class="chip" type="button" data-lamp="limit" title="Limit">
+        <span class="lamp" data-lamp="limit"></span><span class="chip-count">0</span><span class="chip-label sr-only">Limit</span>
+      </button>
+    </div>
+    <button class="btn btn-ghost" type="button" id="next-waiting" title="Next pane that waits on you (Leader j, back: Leader k)" disabled>
+      Next
+    </button>
+    <div class="hidden-wrap">
+      <button class="btn btn-ghost" type="button" id="hidden-btn" aria-haspopup="true" aria-expanded="false" hidden>+0 hidden</button>
+      <div class="popover chamfer" id="hidden-menu" role="menu" hidden></div>
+    </div>
+    <div class="top-fill"></div>
+    <span class="leader-mark micro" id="leader-mark" hidden><span id="leader-label">Leader</span><span class="leader-bar"></span></span>
+    <div class="split" role="group" aria-label="New">
+      <button class="btn split-main" type="button" id="new-btn" title="New terminal (Leader Enter)">+ Terminal</button>
+      <button class="btn split-more" type="button" id="new-menu" title="More ways to start" aria-label="More ways to start" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>
+      </button>
+    </div>
+    <button class="btn btn-ghost icon-btn" type="button" id="inspector-btn" title="Inspector (Leader i)" aria-pressed="false" aria-label="Inspector">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15"/><path d="M14.5 4.5v15"/></svg>
+    </button>
+  </header>
+
+  <main class="main" id="main">
+    <div class="banner" id="banner" role="status" data-link="none">
+      <span class="banner-mark" aria-hidden="true"></span>
+      <span class="banner-title" id="banner-title">Not linked</span>
+      <span class="banner-text" id="banner-text">This page runs outside the Cyberdeck app, so it cannot reach deckd. Open it from the app.</span>
+      <button class="btn btn-small btn-primary banner-fix" type="button" id="banner-fix" title="Copy this app's deck to the VPS, in place of the old one, and link again" hidden>Update deck on the VPS</button>
+    </div>
+    <div class="screens">
+      <div class="workbench" id="workbench">
+        <div class="viewbar" id="viewbar">
+          <span class="micro view-name" id="view-name">Wall</span>
+          <span class="wall-tabs" id="wall-tabs" role="tablist" aria-label="Walls" hidden></span>
+          <span class="view-title" id="view-title"></span>
+          <span class="view-fill"></span>
+          <button class="btn btn-ghost btn-small tidy-btn" type="button" id="tidy-btn" title="Tidy the tiles into a grid (Leader g)" aria-label="Tidy">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5"/><rect x="13.5" y="4" width="6.5" height="6.5"/><rect x="4" y="13.5" width="6.5" height="6.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5"/></svg>
+            <span class="tidy-word">Tidy</span>
+          </button>
+          <button class="btn btn-ghost btn-small" type="button" id="back-btn" title="Back to the Wall (Leader x)" hidden>Wall</button>
+          <button class="btn btn-ghost btn-small" type="button" id="zoom-btn" title="Zoom the pane in focus (Leader z)" hidden>Zoom</button>
+          <button class="btn btn-small" type="button" id="shell-btn" title="New shell in this folder (Leader s)" hidden>+ shell</button>
+        </div>
+        <div class="stage" id="stage">
+          <div class="empty" id="empty">
+            <svg class="empty-mark" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="6" y="9" width="16" height="13"/>
+              <rect x="26" y="9" width="16" height="13"/>
+              <rect x="6" y="26" width="36" height="13"/>
+            </svg>
+            <p class="empty-title" id="empty-title">Not linked</p>
+            <p class="empty-text" id="empty-text">There is no deck to show. Open Cyberdeck from the app.</p>
+            <div class="empty-acts" id="empty-acts" hidden>
+              <button class="btn btn-primary" type="button" id="empty-terminal" title="Leader Enter">New terminal</button>
+              <button class="btn btn-ghost" type="button" id="empty-agent" title="Leader n">Start an agent</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <section class="tasks" id="tasks" aria-label="Tasks" hidden>
+        <div class="viewbar tasks-bar">
+          <span class="micro view-name">Tasks</span>
+          <div class="tabs" role="tablist" aria-label="Task views">
+            <button class="tab is-active" type="button" role="tab" id="tab-board" aria-selected="true" aria-controls="board-view">Board</button>
+            <button class="tab" type="button" role="tab" id="tab-schedules" aria-selected="false" aria-controls="schedules-view">Schedules</button>
+          </div>
+          <span class="view-title" id="tasks-title"></span>
+          <span class="view-fill"></span>
+          <div class="board-filters" id="board-filters">
+            <input class="input input-small task-q" id="task-q" type="search" placeholder="Filter" title="Words, #label, repo:name, prio:high" spellcheck="false" aria-label="Filter tasks">
+            <span class="more-filters" id="more-filters" hidden>
+              <select class="input input-small" id="task-label" aria-label="Label"></select>
+              <select class="input input-small" id="task-repo" aria-label="Repo"></select>
+              <button class="btn btn-ghost btn-small" type="button" id="task-cancelled" aria-pressed="false" title="Show the Cancelled column">Cancelled</button>
+            </span>
+            <button class="btn btn-ghost btn-small" type="button" id="task-filters" aria-pressed="false" aria-controls="more-filters" title="Label, repo and cancelled tasks">Filters</button>
+          </div>
+        </div>
+        <div class="tasks-note" id="tasks-note" role="alert" hidden>
+          <span class="tasks-note-text" id="tasks-note-text"></span>
+          <button class="icon-btn" type="button" id="tasks-note-close" title="Dismiss" aria-label="Dismiss">×</button>
+        </div>
+        <div class="tasks-body">
+          <div class="tasks-view board-view" id="board-view" role="tabpanel" aria-labelledby="tab-board">
+            <form class="quick-add" id="quick-add" autocomplete="off">
+              <span class="quick-plus" aria-hidden="true">+</span>
+              <input class="input quick-input" id="quick-title" maxlength="200" spellcheck="true" placeholder="Add a task…" aria-label="Add a task">
+              <span class="micro quick-hint">Enter</span>
+            </form>
+            <div class="queue" id="queue" aria-label="Queue"></div>
+            <div class="board" id="board"></div>
+          </div>
+          <div class="tasks-view sched-view" id="schedules-view" role="tabpanel" aria-labelledby="tab-schedules" hidden>
+            <div class="sched-main" id="sched-list"></div>
+            <aside class="usage" id="usage" aria-label="Usage"></aside>
+          </div>
+          <aside class="task-panel chamfer-tl" id="task-panel" aria-label="Task" hidden></aside>
+          <div class="empty" id="tasks-empty" hidden>
+            <svg class="empty-mark" viewBox="0 0 48 48" aria-hidden="true">
+              <rect x="6" y="9" width="16" height="13"/>
+              <rect x="26" y="9" width="16" height="13"/>
+              <rect x="6" y="26" width="36" height="13"/>
+            </svg>
+            <p class="empty-title" id="tasks-empty-title">Not linked</p>
+            <p class="empty-text" id="tasks-empty-text">There is no deck to show. Open Cyberdeck from the app.</p>
+          </div>
+        </div>
+      </section>
+      <section class="settings" id="settings" aria-label="Settings" hidden>
+        <div class="viewbar">
+          <span class="micro view-name">Settings</span>
+          <span class="view-title" id="settings-title"></span>
+        </div>
+        <div class="set-frame">
+          <nav class="set-nav" role="tablist" aria-label="Settings" aria-orientation="vertical">
+            <button class="set-nav-item is-active" type="button" role="tab" id="tab-set-deck" aria-selected="true" aria-controls="settings-body"><span class="dot" id="dot-set-deck" data-state="off"></span><span class="set-nav-name" id="name-set-deck">VPS</span><span class="set-nav-state" id="state-set-deck"></span></button>
+            <button class="set-nav-item" type="button" role="tab" id="tab-set-manager" aria-selected="false" aria-controls="settings-manager"><span class="dot" id="dot-set-manager" data-state="off"></span><span class="set-nav-name">Manager</span><span class="set-nav-state" id="state-set-manager"></span></button>
+            <button class="set-nav-item" type="button" role="tab" id="tab-set-telegram" aria-selected="false" aria-controls="settings-telegram"><span class="dot" id="dot-set-telegram" data-state="off"></span><span class="set-nav-name">Telegram</span><span class="set-nav-state" id="state-set-telegram"></span></button>
+          </nav>
+          <div class="settings-body" id="settings-body" role="tabpanel" aria-labelledby="tab-set-deck"></div>
+          <div class="settings-body" id="settings-manager" role="tabpanel" aria-labelledby="tab-set-manager" hidden></div>
+          <div class="settings-body" id="settings-telegram" role="tabpanel" aria-labelledby="tab-set-telegram" hidden></div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <aside class="inspector chamfer-tl" id="inspector" aria-label="Inspector" hidden>
+    <div class="panel-head">
+      <span class="micro">Inspector</span>
+      <button class="icon-btn" type="button" id="inspector-close" title="Close (Leader i)" aria-label="Close the inspector">×</button>
+    </div>
+    <div class="inspector-body" id="inspector-body"></div>
+  </aside>
+
+  <section class="dock chamfer-tl" id="dock" aria-label="Manager">
+    <div class="dock-bar">
+      <button class="bar-voice" type="button" id="bar-voice" title="Talk to the manager (Leader v)" data-state="idle">
+        <svg class="bar-mic" viewBox="0 0 24 24" aria-hidden="true">
+          <rect class="mic-head" x="9" y="3" width="6" height="11" rx="3"/>
+          <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>
+        </svg>
+        <span class="micro dock-state" id="core-state">Talk</span>
+      </button>
+      <button class="bar-pane-call" type="button" id="bar-pane-call" hidden>
+        <span class="rec-dot" aria-hidden="true"></span><span class="micro" id="bar-pane-call-text"></span>
+      </button>
+      <button class="btn btn-small bar-pane-ask" type="button" id="bar-pane-ask" hidden></button>
+      <span class="dock-last" id="dock-last">No activity yet.</span>
+      <button class="dock-pending" type="button" id="dock-pending" hidden>
+        <span class="lamp" data-lamp="needs_you" aria-hidden="true"></span><span class="dock-pending-count" id="dock-pending-count">0</span><span class="micro">to approve</span>
+      </button>
+      <button class="icon-btn dock-expand" type="button" id="dock-expand" title="Show the manager and the activity log (Leader m)" aria-label="Open the dock">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg>
+      </button>
+    </div>
+    <div class="dock-body" id="dock-body" hidden>
+      <div class="dock-chat">
+        <ol class="chat" id="chat" aria-label="Conversation with the manager" aria-live="polite"></ol>
+        <p class="chat-note" id="chat-note" role="status" hidden></p>
+        <form class="composer" id="composer" autocomplete="off">
+          <button class="mic" type="button" id="mic" title="Talk to the manager (⌃Space v)" aria-label="Talk to the manager" aria-pressed="false" data-voice="off">
+            <span class="mic-ring" aria-hidden="true"></span>
+            <svg class="mic-glyph" viewBox="0 0 24 24" aria-hidden="true">
+              <rect class="mic-head" x="9" y="3" width="6" height="11" rx="3"/>
+              <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M9 21h6"/>
+            </svg>
+            <svg class="mic-wave" viewBox="0 0 12 12" aria-hidden="true">
+              <path class="mic-wave-bar" d="M3 4.5v3"/>
+              <path class="mic-wave-bar" d="M6 2.5v7"/>
+              <path class="mic-wave-bar" d="M9 4.5v3"/>
+            </svg>
+          </button>
+          <div class="voice-bar" id="voice-bar" role="status" aria-live="polite" hidden>
+            <span class="voice-state" id="voice-state" data-tone="wait"><span class="voice-dot" aria-hidden="true"></span><span class="voice-word" id="voice-word"></span></span>
+            <span class="voice-hint" id="voice-hint"></span>
+            <button class="btn btn-ghost btn-small voice-end" type="button" id="voice-end" title="End the voice call (Esc)">End call</button>
+          </div>
+          <textarea class="input composer-input" id="composer-input" rows="1" spellcheck="true" placeholder="Ask the manager…" title="Enter sends, Shift+Enter adds a line" aria-label="Message to the manager"></textarea>
+          <button class="btn btn-small" type="submit" id="composer-send">Send</button>
+          <button class="icon-btn chat-settings" type="button" id="chat-settings" title="Manager settings" aria-label="Manager settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10.6 3.5h2.8l.5 2.4 1.6.9 2.3-.8 1.4 2.4-1.8 1.6v1.9l1.8 1.6-1.4 2.4-2.3-.8-1.6.9-.5 2.4h-2.8l-.5-2.4-1.6-.9-2.3.8-1.4-2.4 1.8-1.6V10l-1.8-1.6 1.4-2.4 2.3.8 1.6-.9Z"/>
+              <circle cx="12" cy="12" r="2.6"/>
+            </svg>
+          </button>
+        </form>
+        <p class="voice-caption" id="voice-caption" hidden><span class="micro voice-caption-who" id="voice-caption-who"></span><span class="voice-caption-line"><bdi class="voice-caption-text" id="voice-caption-text"></bdi></span></p>
+      </div>
+      <div class="dock-activity">
+        <div class="dock-head"><span class="micro">Activity</span><span class="micro dock-count" id="dock-count"></span></div>
+        <ol class="activity" id="activity"></ol>
+      </div>
+    </div>
+    <audio id="voice-out" autoplay hidden></audio>
+    <audio id="pane-voice-out" autoplay hidden></audio>
+  </section>
+
+</div>
+
+<dialog class="dialog chamfer launcher" id="launcher" aria-labelledby="launcher-title">
+  <form class="launcher-form" id="launcher-form" method="dialog" autocomplete="off">
+    <div class="dialog-head">
+      <span class="micro" id="launcher-title">Start an agent</span>
+      <button class="icon-btn" type="button" id="launcher-close" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <section class="lstep">
+      <input class="input" id="repo-q" type="search" placeholder="Search projects and repos" spellcheck="false" aria-label="Project">
+      <ul class="repo-list" id="repo-list" role="listbox" aria-label="Projects and repos"></ul>
+      <p class="lnote" id="repo-note"></p>
+      <div class="proj-box" id="proj-box" hidden></div>
+    </section>
+    <div class="lsteps" id="launch-steps" hidden>
+      <section class="lstep">
+        <div class="lrow lrow-top">
+          <div class="seg" role="radiogroup" aria-label="Place">
+            <label title="Work in the checkout itself"><input type="radio" name="place" value="current" checked><span id="place-current">Current</span></label>
+            <label title="A new branch in its own folder"><input type="radio" name="place" value="new_worktree"><span id="place-worktree">New worktree</span></label>
+            <label title="A worktree that is already there"><input type="radio" name="place" value="existing"><span id="place-existing">Existing</span></label>
+          </div>
+          <select class="input lprogram" id="program" aria-label="Program"></select>
+        </div>
+        <p class="lnote" id="place-note"></p>
+        <div class="lsub lrow" id="worktree-opts" hidden>
+          <label class="field"><span class="micro">Branch cd/…</span><input class="input" id="wt-slug" maxlength="40" spellcheck="false"></label>
+          <label class="field"><span class="micro">From</span><select class="input" id="wt-from"></select></label>
+          <label class="check lwide"><input type="checkbox" id="wt-bring"> Bring my uncommitted changes</label>
+        </div>
+        <div class="lsub" id="existing-opts" hidden>
+          <select class="input" id="wt-existing" aria-label="Existing worktree"></select>
+        </div>
+        <p class="lnote" id="program-note"></p>
+      </section>
+      <section class="lstep">
+        <label class="micro" for="ltitle">Title</label>
+        <input class="input" id="ltitle" maxlength="200" spellcheck="false">
+      </section>
+      <details class="fold" id="agent-opts">
+        <summary class="fold-head">Advanced</summary>
+        <div class="fold-body">
+          <div class="lrow">
+            <label class="field"><span class="micro">Model</span>
+              <input class="input" id="model" list="model-list" placeholder="default" spellcheck="false">
+            </label>
+            <datalist id="model-list"></datalist>
+            <label class="field" id="effort-field"><span class="micro">Effort</span>
+              <select class="input" id="effort"></select>
+            </label>
+            <label class="field"><span class="micro">Permission</span>
+              <select class="input" id="permission">
+                <option value="normal">asks first</option>
+                <option value="auto">safe actions alone</option>
+                <option value="skip">never asks</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      </details>
+    </div>
+    <ol class="ws-stages" id="ws-stages" aria-label="Workspace stages" hidden></ol>
+    <p class="lerror" id="launcher-error" role="alert"></p>
+    <div class="dialog-foot">
+      <button class="btn btn-ghost" type="button" id="launcher-cancel">Cancel</button>
+      <button class="btn btn-primary" type="submit" id="launcher-start" hidden>Start</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog chamfer launcher preflight" id="preflight" aria-labelledby="preflight-title">
+  <form class="launcher-form" id="preflight-form" method="dialog" autocomplete="off">
+    <div class="dialog-head">
+      <span class="micro" id="preflight-title">Add project</span>
+      <button class="icon-btn" type="button" id="preflight-close" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <div class="pf-body" id="preflight-body"></div>
+    <p class="lerror" id="preflight-error" role="alert"></p>
+    <div class="dialog-foot">
+      <button class="btn btn-ghost" type="button" id="preflight-cancel">Cancel</button>
+      <button class="btn btn-primary" type="submit" id="preflight-add" disabled>Add project</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog chamfer pick" id="task-pick" aria-labelledby="pick-title">
+  <form class="launcher-form" id="pick-form" method="dialog" autocomplete="off">
+    <div class="dialog-head">
+      <span class="micro" id="pick-title">Link to task</span>
+      <button class="icon-btn" type="button" id="pick-close" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <section class="lstep">
+      <input class="input" id="pick-q" type="search" placeholder="Find a task, or type a new one" spellcheck="false" aria-label="Task">
+      <ul class="repo-list pick-list" id="pick-list" role="listbox" aria-label="Tasks"></ul>
+    </section>
+    <p class="lerror" id="pick-error" role="alert"></p>
+  </form>
+</dialog>
+
+<dialog class="dialog chamfer confirm" id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <div class="dialog-head"><span class="micro" id="confirm-title">Confirm</span></div>
+    <p class="confirm-text" id="confirm-text"></p>
+    <label class="check confirm-option" id="confirm-option" hidden><input type="checkbox" id="confirm-option-box"><span id="confirm-option-text"></span></label>
+    <div class="dialog-foot">
+      <button class="btn btn-ghost" value="cancel">Cancel</button>
+      <button class="btn" value="ok" id="confirm-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dialog chamfer sched-dialog" id="sched-dialog" aria-labelledby="sched-title">
+  <form class="launcher-form" id="sched-form" method="dialog" autocomplete="off" novalidate>
+    <div class="dialog-head">
+      <span class="micro" id="sched-title">New schedule</span>
+      <span class="sched-dlg-task" id="sched-task"></span>
+      <button class="icon-btn" type="button" id="sched-close" title="Close (Esc)" aria-label="Close">×</button>
+    </div>
+    <p class="lnote sched-warn" id="sched-task-note"></p>
+    <section class="lstep">
+      <div class="seg" role="radiogroup" aria-label="When">
+        <label><input type="radio" name="sched-kind" value="once" checked>Once</label>
+        <label><input type="radio" name="sched-kind" value="repeat">Repeat</label>
+        <label title="Use what is left of a quota before it resets"><input type="radio" name="sched-kind" value="before_reset">Before reset</label>
+      </div>
+      <div class="lrow" id="sched-once">
+        <label class="field"><span class="micro">Date</span><input class="input" id="sched-date" type="date"></label>
+        <label class="field"><span class="micro">Time</span><input class="input" id="sched-time" type="time"></label>
+      </div>
+      <div class="sched-kind-box" id="sched-repeat" hidden>
+        <div class="day-row" id="sched-days" role="group" aria-label="Days"></div>
+        <div class="lrow">
+          <label class="field"><span class="micro">Time</span><input class="input" id="sched-rtime" type="time"></label>
+        </div>
+      </div>
+      <div class="sched-kind-box" id="sched-before" hidden>
+        <div class="lrow">
+          <label class="field"><span class="micro">Harness</span><select class="input" id="sched-harness"></select></label>
+          <label class="field"><span class="micro">Usage window</span><input class="input" id="sched-window" list="sched-windows" spellcheck="false" placeholder="weekly"></label>
+          <datalist id="sched-windows"></datalist>
+          <label class="field"><span class="micro">Hours before</span><input class="input" id="sched-hours" type="number" min="1" max="168" step="1"></label>
+        </div>
+        <p class="lnote" id="sched-before-note"></p>
+      </div>
+    </section>
+    <details class="fold sched-adv">
+      <summary class="fold-head">Advanced</summary>
+      <div class="fold-body">
+        <div class="lrow">
+          <label class="field" id="sched-zone-field"><span class="micro">Time zone</span><input class="input" id="sched-zone" list="sched-zones" spellcheck="false"></label>
+          <datalist id="sched-zones"></datalist>
+          <label class="field"><span class="micro">Grace (minutes)</span><input class="input" id="sched-grace" type="number" min="0" max="1440" step="1" placeholder="60"></label>
+        </div>
+        <div class="lrow" id="sched-before-adv" hidden>
+          <label class="field"><span class="micro">Least % left</span><input class="input" id="sched-min" type="number" min="0" max="100" step="1"></label>
+          <label class="field"><span class="micro">Keep % (reserve)</span><input class="input" id="sched-reserve" type="number" min="0" max="100" step="1"></label>
+        </div>
+        <label class="check" id="sched-unknown-row" hidden><input type="checkbox" id="sched-unknown"> Run even when the usage cannot be read</label>
+        <label class="check"><input type="checkbox" id="sched-retry"> After a limit, retry 5 minutes past the reset</label>
+      </div>
+    </details>
+    <p class="lerror" id="sched-error" role="alert"></p>
+    <div class="dialog-foot">
+      <button class="btn btn-ghost" type="button" id="sched-cancel">Cancel</button>
+      <button class="btn btn-primary" type="submit" id="sched-create">Create schedule</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

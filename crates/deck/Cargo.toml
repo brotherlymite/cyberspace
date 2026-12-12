@@ -1,0 +1,53 @@
+[package]
+name = "deck"
+description = "deckd and the deck CLI: serve, attach, state, pane-attach, doctor, seed-unpack"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "deck"
+path = "src/main.rs"
+
+[dependencies]
+deck-proto.workspace = true
+deck-runtime.workspace = true
+deck-harness.workspace = true
+deck-sync.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+# `dir` reads folders through a file descriptor, for removals that never
+# follow a link. `term` drains an install pane's output before it ends.
+nix = { version = "0.31", features = ["dir", "fs", "process", "signal", "socket", "term", "user"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+signal-hook = "0.3"
+# `deck host-mode` changes one key of config.toml and keeps the rest.
+toml_edit = "0.25"
+toml = "0.9"
+# Time zones for schedules. The bundled database is used only on a host
+# with no system copy (no tzdata package).
+jiff = { version = "0.2", features = ["tzdb-bundle-always"] }
+# Unified diffs against a task's baseline.
+similar = "2"
+# HTTPS for Telegram's Bot API and the manager's ChatGPT calls: rustls with
+# ring, no OpenSSL and no aws-lc, so `cargo zigbuild` makes the static musl
+# binary.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The voice call's control socket, over the same rustls.
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+webpki-roots = "1"
+# The salted hash of the Telegram pairing code, and the sign-in's PKCE.
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+# Builds the seed archive that the seed-unpack test streams in.
+tar = { version = "0.4.46", default-features = false }
+
+[lints]
+workspace = true

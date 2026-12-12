@@ -1,0 +1,24 @@
+[package]
+name = "deck-sync"
+description = "What syncs between the laptop and the host, and the Mutagen driver"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+deck-proto.workspace = true
+# 0.4.30 and later do not build on Rust 1.86.
+ignore = "=0.4.29"
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+# No xattr support: seeds never carry extended attributes.
+tar = { version = "0.4.46", default-features = false }
+tempfile = "3.20"
+thiserror.workspace = true
+
+[lints]
+workspace = true

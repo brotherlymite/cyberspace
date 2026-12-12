@@ -1,0 +1,164 @@
+[
+  {
+    "identifier": "sync_R6R69Cz35v1PaArpyZZJxLpFksB1fazya5nuy9qG7K1",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.615607Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/t-44",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 2,
+      "totalFileSize": 4
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/t-44",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 1
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-44",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-44"
+    },
+    "paused": false,
+    "status": "halted-on-root-emptied",
+    "successfulCycles": 4
+  },
+  {
+    "identifier": "sync_k9ConxFPiXEX7XpoK2Y4ohit48BJwpylwHyCDfBI2R0",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.639648Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/t-45",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 2,
+      "totalFileSize": 4
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/t-45",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-45",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-45"
+    },
+    "paused": false,
+    "status": "halted-on-root-deletion",
+    "successfulCycles": 4
+  },
+  {
+    "identifier": "sync_dQ2u9Tuo2XGaNcVBCoaThThvs0sM77OEMr3KAvL19Lc",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.66362Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/t-46",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 2,
+      "totalFileSize": 4
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/t-46",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "files": 1,
+      "totalFileSize": 5
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-46",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-46"
+    },
+    "paused": false,
+    "status": "halted-on-root-type-change",
+    "successfulCycles": 2
+  }
+]

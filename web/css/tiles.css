@@ -1,0 +1,389 @@
+/* Tiles on the stage (SPEC 13.2 to 13.4): header, live terminal, dividers. */
+
+/* The layer itself takes no clicks, so the empty state under it stays
+   usable; its tiles and dividers do. */
+.stage-inner {
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+}
+
+.stage-inner > * {
+  pointer-events: auto;
+}
+
+/* Turning to another wall slides it in from its side. */
+.stage-inner.slide-next {
+  animation: wall-in-next 180ms ease-out;
+}
+
+.stage-inner.slide-prev {
+  animation: wall-in-prev 180ms ease-out;
+}
+
+@keyframes wall-in-next {
+  from {
+    transform: translateX(32px);
+    opacity: 0.3;
+  }
+}
+
+@keyframes wall-in-prev {
+  from {
+    transform: translateX(-32px);
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-inner.slide-next,
+  .stage-inner.slide-prev {
+    animation: none;
+  }
+}
+
+.tile {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--term-bg);
+  border: 1px solid #30363c;
+  outline: none;
+}
+
+/* Shells: a dashed border. */
+.tile[data-kind='shell'] {
+  border-style: dashed;
+  border-color: var(--line-strong);
+}
+
+.tile.is-focused {
+  border-color: var(--steel);
+}
+
+/* Corner brackets on the focused tile. */
+.tile.is-focused::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  pointer-events: none;
+  --b: var(--steel);
+  background:
+    linear-gradient(var(--b), var(--b)) top left / 10px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) top left / 1px 10px no-repeat,
+    linear-gradient(var(--b), var(--b)) top right / 10px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) top right / 1px 10px no-repeat,
+    linear-gradient(var(--b), var(--b)) bottom left / 10px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) bottom left / 1px 10px no-repeat,
+    linear-gradient(var(--b), var(--b)) bottom right / 10px 1px no-repeat,
+    linear-gradient(var(--b), var(--b)) bottom right / 1px 10px no-repeat;
+}
+
+/* Needs you: an amber border with a slow 2 s pulse. Without motion it stays amber. */
+.tile[data-lamp='needs_you'] {
+  border-color: var(--amber);
+  animation: needs-pulse 2s ease-in-out infinite;
+}
+
+@keyframes needs-pulse {
+  0%,
+  100% {
+    border-color: var(--amber);
+  }
+
+  50% {
+    border-color: var(--amber-dim);
+  }
+}
+
+.tile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  height: 30px;
+  padding: 0 4px 0 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  cursor: grab;
+  user-select: none;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tile.is-focused .tile-head {
+  background: #181b1f;
+}
+
+.tile-title {
+  flex: 0 1 auto;
+  min-width: 24px;
+  font-weight: 600;
+  font-size: 12.5px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The pane summary: muted, one line, cut to fit. It takes only the free space,
+   so the title and state never shrink for it, and pushes the state to the right. */
+.tile-summary {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tile-note {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--rust);
+  white-space: nowrap;
+}
+
+.tile-act {
+  flex: none;
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.shell-mark {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.unseen-mark {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.badge {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  line-height: 16px;
+}
+
+.tile-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tile-btn:hover {
+  border-color: var(--line);
+  color: var(--text);
+}
+
+/* A pane call (SPEC 13.8): a red dot while the mic is live; a click on it ends the call. */
+.tile-call {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.rec-dot {
+  display: block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--rust);
+  box-shadow: 0 0 0 3px rgb(176 111 104 / 0.3);
+}
+
+.rec-dot-btn:hover .rec-dot {
+  box-shadow: 0 0 0 4px rgb(176 111 104 / 0.5);
+}
+
+.tile-voice-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.tile-voice {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--mauve);
+  white-space: nowrap;
+}
+
+/* Narrow tiles drop the less important header parts first, so the buttons stay. */
+@container tile (max-width: 480px) {
+  .badge {
+    display: none;
+  }
+}
+
+/* The lamp shape still shows the state, and the title gives way to the buttons. */
+@container tile (max-width: 260px) {
+  .tile-note,
+  .tile-voice,
+  .tile-summary {
+    display: none;
+  }
+
+  .tile-title {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .tile-act {
+    padding: 0 5px;
+  }
+}
+
+/* Very narrow tiles keep the lamp and the icon buttons; zoom the tile for the rest. */
+@container tile (max-width: 180px) {
+  .tile-act,
+  .tile-title {
+    display: none;
+  }
+}
+
+.tile {
+  container: tile / inline-size;
+}
+
+.tile-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.term {
+  position: absolute;
+  inset: 4px 0 4px 6px;
+}
+
+.term .xterm {
+  height: 100%;
+}
+
+.term .xterm-viewport {
+  background-color: var(--term-bg) !important;
+}
+
+/* ---- dividers and dragging ---- */
+
+.divider {
+  position: absolute;
+  z-index: 2;
+}
+
+.divider::after {
+  content: '';
+  position: absolute;
+  background: transparent;
+}
+
+.divider-row {
+  cursor: col-resize;
+}
+
+.divider-row::after {
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+}
+
+.divider-col {
+  cursor: row-resize;
+}
+
+.divider-col::after {
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+}
+
+.divider:hover::after,
+.divider.is-dragging::after {
+  background: var(--steel);
+}
+
+.stage-inner.is-dragging,
+.stage-inner.is-dragging .tile-head {
+  cursor: grabbing;
+}
+
+.drop-hint {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px dashed var(--steel);
+  background: rgba(143, 153, 163, 0.08);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 50;
+  pointer-events: none;
+  padding: 4px 10px;
+  border: 1px solid var(--steel);
+  background: var(--raised);
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 280px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tile-lamp {
+  display: inline-flex;
+  flex: none;
+}
+
+.tile-head .more-btn {
+  height: 22px;
+}
+
+/* The task a pane works for: a small chip that opens the task. */
+.tile-task {
+  flex: none;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.tile-task:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}

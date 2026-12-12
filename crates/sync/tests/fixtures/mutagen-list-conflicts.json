@@ -1,0 +1,106 @@
+[
+  {
+    "identifier": "sync_itIIYGgu3LafmuAyAKDxwSZVtKSpzlzyIOttGYR6IAf",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.537675Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/conf",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 3,
+      "totalFileSize": 14
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/conf",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 1,
+      "files": 3,
+      "totalFileSize": 15
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-43",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-43"
+    },
+    "paused": false,
+    "status": "watching",
+    "successfulCycles": 4,
+    "conflicts": [
+      {
+        "root": "c.txt",
+        "alphaChanges": [
+          {
+            "path": "c.txt",
+            "old": null,
+            "new": {
+              "kind": "file",
+              "digest": "287e778716adac2fdaa7f513d7df971504dcb755"
+            }
+          }
+        ],
+        "betaChanges": [
+          {
+            "path": "c.txt",
+            "old": null,
+            "new": {
+              "kind": "file",
+              "digest": "0a11f3691a10feefaeda9e30b4c891148d4ffdc1"
+            }
+          }
+        ]
+      },
+      {
+        "root": "d",
+        "alphaChanges": [
+          {
+            "path": "d",
+            "old": null,
+            "new": {
+              "kind": "directory",
+              "contents": null
+            }
+          }
+        ],
+        "betaChanges": [
+          {
+            "path": "d",
+            "old": null,
+            "new": {
+              "kind": "file",
+              "digest": "046c168df2244d3a13985f042a50e479fe56455e"
+            }
+          }
+        ]
+      }
+    ]
+  }
+]

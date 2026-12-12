@@ -1,0 +1,55 @@
+# Antigravity CLI (SPEC 11.1). Flags from the Antigravity CLI reference and
+# its headless and usage docs.
+
+id = "agy"
+name = "Antigravity CLI"
+binary = "agy"
+version = ["agy", "--version"] # unverified (spike S4)
+# deckd downloads the script with curl (https only) and runs it as
+# `bash <file>` in a visible pane, when you ask for it.
+install = { script = "https://antigravity.google/cli/install.sh", shell = "bash" }
+# You sign in by hand: the CLI prints a URL and you paste the code back.
+login = ["agy"]
+# `agy models` lists the models; any model name it takes also works here.
+models = []
+efforts = ["low", "medium", "high", "max"]
+
+[run]
+interactive = ["agy", ["--model", "{model}"], ["--effort", "{effort}"]]
+resume = ["agy", "--conversation", "{session}", ["--model", "{model}"], ["--effort", "{effort}"]]
+# `-p` takes the prompt as its value, so the prompt stays one argument.
+headless = [
+    "agy", "-p", "{prompt}", "--output-format", "json",
+    ["--model", "{model}"], ["--effort", "{effort}"],
+]
+readonly = ["--mode", "plan"]
+# Auto mode needs agy's terminal sandbox.
+auto = ["--mode", "auto"]
+skip_permissions = ["--dangerously-skip-permissions"]
+
+[session]
+from_stream = "/conversation_id"
+
+[result]
+format = "json"
+final_text = "/response"
+usage = "/usage"
+
+[hooks]
+# agy's hooks.json is user-global; it comes with spike S3. Until then,
+# screen rules decide.
+mode = "none"
+
+[screen]
+rules = "screens/agy.toml"
+
+[limits]
+patterns = ["quota exceeded", "usage limit", "rate limit"] # unverified (spike S7)
+
+[usage]
+command = ["agy", "usage", "--json"]
+# unverified (spike S4): every pointer below.
+items = "/quotas"
+name = "/model_group"
+remaining_percent = "/remaining_percent"
+resets_at = "/reset_time"

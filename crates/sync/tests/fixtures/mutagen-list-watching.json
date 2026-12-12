@@ -1,0 +1,58 @@
+[
+  {
+    "identifier": "sync_VT8Lh9ob3asL9cpcDbavwJQ4CJjaVM5uWCJbc5Wkb6f",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.502872Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/watch",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 1,
+      "totalFileSize": 13
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/watch",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 1,
+      "totalFileSize": 13
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-42",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-42"
+    },
+    "paused": false,
+    "status": "watching",
+    "successfulCycles": 3
+  }
+]

@@ -1,0 +1,262 @@
+/* Settings → Manager and Settings → Telegram (SPEC 16, 17). The dock chat is in dock.css. */
+
+.set-grid-3 {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+}
+
+/* ---- a write-only secret ---- */
+
+.secret {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.secret-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+}
+
+.secret-state {
+  font-size: 12.5px;
+}
+
+.secret-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.secret-edit .btn-small {
+  height: 30px;
+}
+
+/* ---- Manager sign-in (omp's own login) ---- */
+
+.mgr-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--tile);
+}
+
+.mgr-prov {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 4px 8px 4px 10px;
+  border-top: 1px solid var(--line);
+}
+
+.mgr-prov:first-child {
+  border-top: 0;
+}
+
+.mgr-prov-name {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.mgr-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.mgr-login-box[hidden] {
+  display: none;
+}
+
+/* A sign-in: steel while it runs, sage when done, rust when it failed. */
+.mgr-login {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--steel);
+  background: var(--ground);
+}
+
+.mgr-login[data-phase='done'] {
+  border-left-color: var(--sage);
+}
+
+.mgr-login[data-phase='failed'] {
+  border-left-color: var(--rust);
+}
+
+.mgr-login-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mgr-login-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.mgr-login-word {
+  flex: none;
+}
+
+.mgr-login-word[data-phase='input'] {
+  color: var(--amber);
+}
+
+.mgr-login-word[data-phase='done'] {
+  color: var(--sage);
+}
+
+.mgr-login-word[data-phase='failed'] {
+  color: var(--rust);
+}
+
+.mgr-url code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mgr-code-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The device code: big enough to read while you type it on another screen. */
+.mgr-code {
+  width: max-content;
+  max-width: 100%;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--steel);
+  background: var(--panel);
+  font-family: var(--mono);
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Instructions without a code in them, in mono so codes and links read exactly. */
+.mgr-instr {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 16px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.mgr-prompt {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--amber);
+  overflow-wrap: anywhere;
+}
+
+/* ---- Telegram ---- */
+
+.tg-state {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
+  background: var(--tile);
+}
+
+.tg-state[data-state='paired'] {
+  border-left-color: var(--sage);
+}
+
+.tg-state[data-state='unpaired'] {
+  border-left-color: var(--steel);
+}
+
+.tg-state[data-state='error'] {
+  border-left-color: var(--rust);
+}
+
+.tg-text {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.tg-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tg-bot {
+  font-family: var(--mono);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tg-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--soft);
+}
+
+.tg-left {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Waiting: the dashed Working ring. */
+.tg-spin {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(var(--steel) 0 36deg, transparent 36deg 60deg);
+  -webkit-mask: radial-gradient(circle, transparent 3.2px, #000 3.4px);
+  mask: radial-gradient(circle, transparent 3.2px, #000 3.4px);
+  animation: lamp-turn 6s linear infinite;
+}
+
+.tg-muted {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--amber);
+}
+
+/* Manager and Telegram rows. */
+.mgr-prov {
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  min-height: 36px;
+}
+
+.tg-state {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.tg-state .more-btn {
+  margin-left: auto;
+}
+
+.secret-row .more-btn {
+  margin-left: auto;
+}

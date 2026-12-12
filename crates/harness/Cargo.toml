@@ -1,0 +1,24 @@
+[package]
+name = "deck-harness"
+description = "Harness manifests and the screen-rule engine"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+deck-proto.workspace = true
+# RFC 3339 reset times in usage reports.
+jiff = { version = "0.2", default-features = false, features = ["std"] }
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml = "0.9"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

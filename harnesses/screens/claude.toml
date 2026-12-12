@@ -1,0 +1,70 @@
+# Screen rules for Claude Code. Hooks decide Claude's lamp; these rules
+# fill in what hooks cannot see, and decide when hooks are off.
+# The highest priority that matches wins. Strings match without regard to
+# case; a regex does only when it starts with (?i).
+
+# A tool asks for permission: "Do you want to proceed?" and numbered
+# options, "1. Yes" ... "3. No". Older versions draw a box with │ borders.
+[[rules]]
+id = "permission-dialog"
+state = "needs_you"
+priority = 90
+region = "bottom_lines(30)"
+contains = ["do you want to proceed?"]
+line_regex = [
+    '^[\s│]*(?:❯\s*)?1\.\s+Yes\b',
+    '^[\s│]*(?:❯\s*)?[23]\.\s+No\b',
+]
+
+# A question or a choice list (AskUserQuestion, plan approval).
+[[rules]]
+id = "select-dialog"
+state = "needs_you"
+priority = 85
+region = "bottom_lines(6)"
+contains = ["enter to select", "esc to cancel"]
+
+# The trust dialog for a new folder, and other confirm dialogs.
+[[rules]]
+id = "confirm-dialog"
+state = "needs_you"
+priority = 85
+region = "bottom_lines(6)"
+contains = ["enter to confirm"]
+
+[[rules]]
+id = "usage-limit"
+state = "limit"
+priority = 80
+region = "bottom_lines(15)"
+any = [
+    "usage limit reached",
+    "limit will reset",
+    "limit reached · resets",
+    "limit reached ∙ resets",
+]
+
+# The spinner line or the footer offers to interrupt the turn.
+[[rules]]
+id = "turn-running"
+state = "working"
+priority = 70
+region = "bottom_lines(12)"
+contains = ["esc to interrupt"]
+
+# An API error ended the turn: "⎿  API Error: 529 ...".
+[[rules]]
+id = "api-error"
+state = "error"
+priority = 60
+region = "bottom_lines(12)"
+line_regex = ['^\s*⎿\s+API Error\b']
+
+# The prompt box with nothing else going on.
+[[rules]]
+id = "prompt-box"
+state = "idle"
+priority = 10
+region = "bottom_lines(8)"
+line_regex = ['^\s*(?:❯|│\s*>)(?:\s|$)']
+not = ["esc to interrupt", "esc to cancel", "do you want to proceed?"]

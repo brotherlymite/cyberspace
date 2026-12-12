@@ -1,0 +1,59 @@
+[
+  {
+    "identifier": "sync_NkrO4feXEtLmJwoM6xtWJl8Xmjlh90uBCRnc6B5EtTo",
+    "version": 1,
+    "creationTime": "2026-12-09T17:02:14.824006Z",
+    "creatingVersion": "0.18.1",
+    "alpha": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/laptop/err",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 1,
+      "totalFileSize": 2
+    },
+    "beta": {
+      "protocol": "local",
+      "path": "/tmp/deck-fixture/host/err",
+      "ignore": {},
+      "symlink": {},
+      "watch": {},
+      "permissions": {},
+      "compression": {},
+      "connected": true,
+      "scanned": true,
+      "directories": 2,
+      "files": 1,
+      "totalFileSize": 2
+    },
+    "mode": "two-way-safe",
+    "ignore": {
+      "paths": [
+        "dist/"
+      ],
+      "vcs": true
+    },
+    "symlink": {
+      "mode": "portable"
+    },
+    "watch": {},
+    "permissions": {},
+    "compression": {},
+    "name": "deck-t-47",
+    "labels": {
+      "deck": "1",
+      "deckspec": "5f0c2a9e41b7d3c8",
+      "workspace": "t-47"
+    },
+    "paused": false,
+    "status": "waiting-for-rescan",
+    "lastError": "beta scan error: unable to open synchronization root: permission denied",
+    "successfulCycles": 2
+  }
+]

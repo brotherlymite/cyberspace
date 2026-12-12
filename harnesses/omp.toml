@@ -1,0 +1,81 @@
+# omp (SPEC 11.1). Flags from omp's CLI reference and approval-mode docs.
+
+id = "omp"
+name = "omp"
+binary = "omp"
+version = ["omp", "--version"]
+# deckd downloads the script with curl (https only) and runs it as
+# `sh <file>` in a visible pane, when you ask for it.
+install = { script = "https://omp.sh/install", shell = "sh" }
+# You sign in by hand: /login in the pane, or provider API keys in the env.
+login = ["omp"]
+models = ["opus", "sonnet", "gpt-5.2"]
+# Thinking levels. With a model, the level is a suffix: `--model opus:high`.
+efforts = ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+# The model and effort: `--model <model>:<effort>`, or `--model <model>`
+# with no effort, or `--thinking <effort>` with no model.
+[run]
+interactive = [
+    "omp",
+    [["--model", "{model}:{effort}"], ["--model", "{model}"], ["--thinking", "{effort}"]],
+]
+resume = [
+    "omp", "--resume", "{session}",
+    [["--model", "{model}:{effort}"], ["--model", "{model}"], ["--thinking", "{effort}"]],
+]
+# `--` ends the options, so a prompt that starts with '-' stays text.
+headless = [
+    "omp", "-p", "--mode", "json",
+    [["--model", "{model}:{effort}"], ["--model", "{model}"], ["--thinking", "{effort}"]],
+    "--", "{prompt}",
+]
+# No readonly: omp's plan mode flag is not verified.
+auto = ["--approval-mode", "write"]
+skip_permissions = ["--auto-approve"]
+
+[session]
+# The first line of the JSON output is the session header:
+# {"type":"session","version":3,"id":"<uuid>","cwd":…}. Verified with omp 19.4.9.
+from_stream = "/id"
+
+[result]
+# JSON lines: the session header, then events. Each turn ends with a
+# "turn_end" line; a run with tool calls has several, and the answer is in
+# the last one: the text parts of /message/content. Verified with omp 19.4.9.
+format = "stream-json"
+line = { pointer = "/type", equals = "turn_end" }
+final_text = "/message/content"
+
+[hooks]
+# omp's hook module comes with spike S3. Until then, screen rules decide.
+mode = "none"
+
+[screen]
+rules = "screens/omp.toml"
+
+[limits]
+patterns = ["usage limit", "rate limit"]
+
+[usage]
+# Verified with omp 19.4.9. One report for each provider, each with its
+# limits: {"reports":[{"provider":"anthropic","limits":[{"label":"Claude 7 Day",
+# "window":{"resetsAt":<Unix ms>,…},"amount":{"remainingFraction":0.95,…},…}]}]}
+command = ["omp", "usage", "--json"]
+items = "/reports/*/limits"
+name = "/label"
+remaining_fraction = "/amount/remainingFraction"
+resets_at = "/window/resetsAt"
+
+[voice]
+# omp's own /live (and its live key) talks through the Cyberdeck window's
+# mic and speaker: on a VPS deckd writes this extension into omp's user
+# extension folder, <agent folder>/extensions, for omp's agent folder and
+# each named profile's (~/.omp/profiles/<name>/agent), and removes it on a
+# laptop and at `deck uninstall`. omp signals the call with its own sign-in
+# and opens no audio device on the host (SPEC 13.8). Rules from omp 19.5's
+# pi-utils/src/dirs.ts.
+extension = "omp-voice.ts"
+install_as = "extensions/cyberdeck-voice.ts"
+dirs = ["~/.omp/agent", "~/.omp/profiles/*/agent"]
+dir_env = "PI_CODING_AGENT_DIR"

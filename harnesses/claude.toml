@@ -1,0 +1,51 @@
+# Claude Code (SPEC 11.1). Spikes S3 and S4 check every line.
+
+id = "claude"
+name = "Claude Code"
+binary = "claude"
+version = ["claude", "--version"]
+# deckd downloads the script with curl (https only) and runs it as
+# `bash <file>` in a visible pane, when you ask for it.
+install = { script = "https://claude.ai/install.sh", shell = "bash" }
+# You sign in by hand: /login in the pane, or `claude setup-token`.
+login = ["claude"]
+models = ["opus", "sonnet", "haiku"]
+env = { CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = "1" }
+
+[run]
+interactive = ["claude", ["--model", "{model}"]]
+resume = ["claude", "--resume", "{session}", ["--model", "{model}"]]
+# `--` ends the options, so a prompt that starts with '-' stays text.
+headless = [
+    "claude", "-p", ["--model", "{model}"],
+    "--output-format", "stream-json", "--verbose",
+    "--", "{prompt}",
+]
+readonly = ["--permission-mode", "plan"]
+auto = ["--permission-mode", "auto"] # unverified (spike S3/S4)
+skip_permissions = ["--dangerously-skip-permissions"]
+
+[session]
+from_hook = "session_id"
+from_stream = "/session_id"
+
+[result]
+# The last line of the stream is the result event, the same object that
+# `--output-format json` prints: {"type":"result","result":"…",
+# "session_id":"…","usage":{…},…}.
+format = "stream-json"
+line = { pointer = "/type", equals = "result" }
+final_text = "/result"
+usage = "/usage"
+
+[hooks]
+# A settings file for each run; your own settings stay untouched.
+mode = "flag"
+flag = ["--settings", "{hooks_file}"]
+template = "claude-hooks.json"
+
+[screen]
+rules = "screens/claude.toml"
+
+[limits]
+patterns = ["usage limit", "rate limit"]

@@ -1,0 +1,910 @@
+/* The manager dock (SPEC 13.1, 16): a 40 px bar that opens to a third of the
+   window, with the manager chat on the left and the activity log on the right. */
+
+.dock {
+  grid-area: dock;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.dock.is-open {
+  height: 33vh;
+}
+
+.dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 40px;
+  padding: 0 8px 0 10px;
+  min-width: 0;
+}
+
+/* The voice button on the bar: one press talks to the manager, with no need
+   to open the dock. Its word says what the call does now. */
+.bar-voice {
+  --level: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  background: var(--raised);
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.bar-voice:hover:not(:disabled) {
+  border-color: var(--steel-dim);
+  color: var(--text);
+}
+
+.bar-voice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bar-mic {
+  width: 22px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Listening: the mic fills, and a ring grows with your voice. */
+.bar-voice[data-state='listening'] {
+  border-color: var(--mauve);
+  color: var(--mauve);
+}
+
+.bar-voice[data-state='listening'] .bar-mic {
+  background: var(--mauve);
+  color: var(--ground);
+  stroke: var(--ground);
+  box-shadow: 0 0 0 calc(1px + var(--level) * 6px) rgb(138 132 163 / 0.35);
+}
+
+.bar-voice[data-state='listening'] .bar-mic .mic-head {
+  fill: var(--ground);
+}
+
+.bar-voice[data-state='working'],
+.bar-voice[data-state='speaking'] {
+  border-color: var(--mauve);
+}
+
+.bar-voice[data-state='working'] .bar-mic {
+  animation: mic-breathe 1.4s ease-in-out infinite;
+}
+
+.bar-voice[data-state='speaking'] .bar-mic {
+  box-shadow: 0 0 0 calc(1px + var(--level) * 6px) rgb(127 154 134 / 0.35);
+}
+
+.bar-voice[data-state='error'] {
+  border-color: var(--rust);
+}
+
+/* A pane call's red dot and a pane that asks for a call, in the bar (SPEC 13.8). */
+.bar-pane-call {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--rust);
+  background: none;
+  color: var(--text);
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.bar-pane-call[hidden],
+.bar-pane-ask[hidden] {
+  display: none;
+}
+
+.bar-pane-ask {
+  flex: none;
+}
+
+.dock-state {
+  color: var(--muted);
+}
+
+.dock-last {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--soft);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dock-last[data-level='warning'] {
+  color: var(--amber);
+}
+
+.dock-last[data-level='error'] {
+  color: var(--rust);
+}
+
+.dock-last .act-time {
+  color: var(--muted);
+}
+
+.dock-who {
+  color: var(--mauve);
+}
+
+/* Actions that wait for your approval: the Needs-you diamond and a count. */
+.dock-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--amber-dim);
+  background: transparent;
+  color: var(--amber);
+  cursor: pointer;
+}
+
+.dock-pending:hover {
+  border-color: var(--amber);
+  background: #1c1912;
+}
+
+.dock-pending-count {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dock-pending .micro {
+  color: var(--amber);
+}
+
+.dock-expand svg {
+  transition: transform 0.15s;
+}
+
+.dock.is-open .dock-expand svg {
+  transform: rotate(180deg);
+}
+
+.dock-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 34%);
+  flex: 1;
+  min-height: 0;
+  border-top: 1px solid var(--line);
+}
+
+.dock-chat,
+.dock-activity {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dock-activity {
+  border-left: 1px solid var(--line);
+}
+
+/* The phase beside the core: mauve while the manager works, rust on an error. */
+.dock-state:not([data-state='idle']) {
+  color: var(--mauve);
+}
+
+.dock-state[data-state='error'] {
+  color: var(--rust);
+}
+
+.chat-settings {
+  flex: none;
+  height: 30px;
+}
+
+/* ---- the chat ---- */
+
+.chat {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 14px 8px;
+  list-style: none;
+  overflow: auto;
+}
+
+.chat-empty {
+  padding: 18px 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.chat-empty[data-level='error'] {
+  color: var(--rust);
+}
+
+.msg {
+  padding: 6px 0 6px 10px;
+  border-left: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.msg[data-role='manager'] {
+  border-left-color: var(--mauve);
+}
+
+.msg[data-role='you'] {
+  border-left-color: var(--steel-dim);
+}
+
+.msg[data-role='deck'] {
+  border-left-color: var(--amber-dim);
+}
+
+.msg-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 2px;
+}
+
+.msg[data-role='manager'] .msg-who {
+  color: var(--mauve);
+}
+
+.msg[data-role='you'] .msg-who {
+  color: var(--steel);
+}
+
+.msg[data-role='deck'] .msg-who {
+  color: var(--amber);
+}
+
+.msg-time {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.msg-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.msg[data-role='you'] .msg-text {
+  color: var(--soft);
+}
+
+.msg[data-role='deck'] .msg-text {
+  color: var(--amber);
+}
+
+.msg-gone {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A tool call: one small muted line. */
+.msg-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  border-left-style: dotted;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.msg-tool-name {
+  flex: none;
+  color: var(--soft);
+}
+
+.msg-tool-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.msg-loose {
+  border-left-color: transparent;
+  padding-left: 0;
+}
+
+.voice-mark {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: var(--mauve);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---- a card of an action that waits for your approval ---- */
+
+.pcard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  max-width: 720px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--line-strong);
+  background: var(--tile);
+}
+
+.pcard[data-state='waiting'] {
+  border-color: var(--amber-dim);
+  border-left-color: var(--amber);
+}
+
+.pcard[data-state='approved'] {
+  border-left-color: var(--steel);
+}
+
+.pcard[data-state='done'] {
+  border-left-color: var(--sage);
+}
+
+.pcard[data-state='failed'] {
+  border-left-color: var(--rust);
+}
+
+.pcard-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pcard-summary {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pcard-from {
+  flex: none;
+}
+
+/* The state's shape (SPEC 23: a state reads without its color). */
+.pcard-mark {
+  position: relative;
+  flex: none;
+  width: 10px;
+  height: 10px;
+}
+
+.pcard-mark::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+}
+
+/* Waiting: the Needs-you diamond. */
+.pcard-mark[data-state='waiting']::before {
+  inset: 1.5px;
+  border: 0;
+  border-radius: 0;
+  background: var(--amber);
+  transform: rotate(45deg);
+}
+
+/* Approved and running: the dashed Working ring. */
+.pcard-mark[data-state='approved']::before {
+  inset: 0;
+  border: 0;
+  background: repeating-conic-gradient(var(--steel) 0 36deg, transparent 36deg 60deg);
+  -webkit-mask: radial-gradient(circle, transparent 3.2px, #000 3.4px);
+  mask: radial-gradient(circle, transparent 3.2px, #000 3.4px);
+  animation: lamp-turn 6s linear infinite;
+}
+
+/* Done: a check. */
+.pcard-mark[data-state='done']::before {
+  inset: 0 2px 3px 2px;
+  border: 0;
+  border-right: 1.5px solid var(--sage);
+  border-bottom: 1.5px solid var(--sage);
+  border-radius: 0;
+  transform: rotate(40deg);
+}
+
+/* Failed: the Error triangle. */
+.pcard-mark[data-state='failed']::before {
+  inset: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--rust);
+  clip-path: polygon(50% 4%, 100% 94%, 0 94%);
+}
+
+/* Rejected or expired: a ring with a stroke through it. */
+.pcard-mark[data-state='rejected']::before,
+.pcard-mark[data-state='expired']::before {
+  background: linear-gradient(135deg, transparent calc(50% - 0.75px), var(--muted) calc(50% - 0.75px), var(--muted) calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+
+.pcard-args summary {
+  cursor: pointer;
+  width: max-content;
+}
+
+.pcard-args summary:hover {
+  color: var(--soft);
+}
+
+.pcard-args pre {
+  margin: 6px 0 0;
+  max-height: 160px;
+  padding: 7px 9px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--ground);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pcard-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pcard-state {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+.pcard[data-state='waiting'] .pcard-state {
+  color: var(--amber);
+}
+
+.pcard[data-state='done'] .pcard-state {
+  color: var(--sage);
+}
+
+.pcard[data-state='failed'] .pcard-state {
+  color: var(--rust);
+}
+
+.pcard-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.pcard-outcome {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pcard-outcome[data-state='failed'] {
+  color: var(--rust);
+}
+
+/* ---- the box you type in, and the mic ---- */
+
+.chat-note {
+  margin: 0;
+  padding: 4px 14px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--mauve);
+}
+
+.chat-note[data-level='error'] {
+  color: var(--rust);
+}
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+}
+
+/* Over `textarea.input`, which later sheets set for other forms. */
+.composer textarea.composer-input {
+  flex: 1;
+  height: 30px;
+  min-height: 30px;
+  max-height: 110px;
+  padding: 6px 9px;
+  resize: none;
+  line-height: 1.4;
+  font-family: var(--ui);
+  font-size: 13px;
+}
+
+.composer .btn {
+  height: 30px;
+}
+
+/* The talk button: a line mic. Talking fills it and a soft ring pulses;
+   while the manager speaks a small wave shows at its corner; a problem
+   turns its border rust, with the reason in its tooltip. */
+.mic {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--raised);
+  color: var(--soft);
+  cursor: pointer;
+}
+
+.mic-glyph {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mic-glyph * {
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+
+.mic:hover:not(:disabled) {
+  border-color: var(--steel-dim);
+  color: var(--text);
+}
+
+.mic:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.mic[data-error] {
+  border-color: var(--rust);
+  color: var(--rust);
+}
+
+.mic:not([data-voice='off']) {
+  border-color: var(--mauve);
+  color: var(--mauve);
+}
+
+/* Listening: the mic fills, so it reads as "on" at a glance. */
+.mic[data-voice='talking'] {
+  background: var(--mauve);
+  color: var(--ground);
+}
+
+.mic[data-voice='talking'] .mic-head {
+  fill: currentColor;
+}
+
+.mic-ring {
+  position: absolute;
+  inset: -1px;
+  border: 1px solid var(--mauve);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mic[data-voice='talking'] .mic-ring {
+  animation: mic-pulse 1.6s ease-out infinite;
+}
+
+/* Opening the call, or waiting for the answer: the ring breathes in place. */
+.mic[data-voice='starting'] .mic-ring,
+.mic[data-voice='answering'] .mic-ring {
+  animation: mic-breathe 1.4s ease-in-out infinite;
+}
+
+@keyframes mic-pulse {
+  from {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes mic-breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+.mic-wave {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 12px;
+  height: 12px;
+  padding: 1px;
+  border: 1px solid var(--mauve);
+  border-radius: 50%;
+  background: var(--panel);
+  fill: none;
+  stroke: var(--mauve);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  visibility: hidden;
+}
+
+.mic[data-voice='speaking'] .mic-wave {
+  visibility: visible;
+}
+
+.mic-wave-bar {
+  transform-box: fill-box;
+  transform-origin: center;
+  vector-effect: non-scaling-stroke;
+}
+
+.mic[data-voice='speaking'] .mic-wave-bar {
+  animation: mic-wave 0.9s ease-in-out infinite;
+}
+
+.mic[data-voice='speaking'] .mic-wave-bar:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.mic[data-voice='speaking'] .mic-wave-bar:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes mic-wave {
+  50% {
+    transform: scaleY(0.4);
+  }
+}
+
+/* The state of a live call, in words, right above the mic: a dot that
+   moves the way the call does, the word, what a press of the mic does, and
+   End call. */
+.voice-bar {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--raised);
+  font-size: 12px;
+}
+
+.voice-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.voice-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--steel);
+}
+
+.voice-state[data-tone='listen'] {
+  color: var(--mauve);
+}
+
+.voice-state[data-tone='listen'] .voice-dot {
+  background: var(--mauve);
+  animation: voice-dot-pulse 1.2s ease-out infinite;
+}
+
+.voice-state[data-tone='think'] .voice-dot {
+  border: 2px solid var(--amber);
+  border-right-color: transparent;
+  background: none;
+  animation: voice-dot-spin 0.8s linear infinite;
+}
+
+.voice-state[data-tone='speak'] .voice-dot {
+  background: var(--sage);
+  animation: voice-dot-beat 0.9s ease-in-out infinite;
+}
+
+.voice-state[data-tone='connect'] .voice-dot {
+  animation: mic-breathe 1.4s ease-in-out infinite;
+}
+
+.voice-state[data-tone='wait'] .voice-dot {
+  background: none;
+  border: 2px solid var(--steel);
+}
+
+@keyframes voice-dot-pulse {
+  from {
+    box-shadow: 0 0 0 0 rgb(138 132 163 / 0.7);
+  }
+  to {
+    box-shadow: 0 0 0 7px rgb(138 132 163 / 0);
+  }
+}
+
+@keyframes voice-dot-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes voice-dot-beat {
+  50% {
+    transform: scale(0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot {
+    animation: none !important;
+  }
+}
+
+.voice-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.voice-end {
+  flex: none;
+}
+
+/* The words of the call, one line under the mic. */
+.voice-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: -4px 0 0;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.voice-caption[hidden] {
+  display: none;
+}
+
+.voice-caption-who {
+  flex: none;
+  color: var(--mauve);
+}
+
+/* A long turn shows its end, where the new words are: the line runs right
+   to left, the words inside it left to right. */
+.voice-caption-line {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-overflow: ellipsis;
+}
+
+.dock-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+}
+
+.activity {
+  flex: 1;
+  margin: 0;
+  padding: 0 14px 10px;
+  list-style: none;
+  overflow: auto;
+}
+
+.act {
+  display: grid;
+  grid-template-columns: 64px 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid #1c1f23;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.act-time {
+  color: var(--muted);
+}
+
+.act-mark {
+  display: inline-flex;
+  justify-content: center;
+}
+
+.act-text {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.act[data-level='warning'] .act-text {
+  color: var(--amber);
+}
+
+.act[data-level='error'] .act-text {
+  color: var(--rust);
+}
+
+/* Calm card: the buttons sit by the summary; the tool and its arguments wait behind Details. */
+.pcard-foot .pcard-args {
+  margin-left: auto;
+}
+
+.pcard-foot .pcard-args[open] {
+  flex-basis: 100%;
+  margin-left: 0;
+}
+
+.pcard-head .pcard-buttons {
+  flex: none;
+}
+
+.dock-head .dock-count {
+  margin-left: auto;
+}

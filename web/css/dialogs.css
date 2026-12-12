@@ -1,0 +1,281 @@
+/* Dialogs: the launcher (SPEC 10.2) and confirmations. */
+
+.dialog {
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+
+.dialog::backdrop {
+  background: rgba(8, 9, 10, 0.62);
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--ground);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.input:focus {
+  outline: none;
+  border-color: var(--steel);
+}
+
+select.input {
+  font-family: var(--ui);
+}
+
+.input::placeholder {
+  color: var(--muted);
+}
+
+.input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+/* ---- launcher ---- */
+
+.launcher {
+  width: min(680px, calc(100vw - 48px));
+}
+
+.launcher-form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  scroll-padding: 38px 0 53px;
+}
+
+/* The head and the buttons stay in view while the steps scroll. */
+.launcher-form > .dialog-head,
+.launcher-form > .dialog-foot {
+  position: sticky;
+  z-index: 1;
+  background: var(--panel);
+}
+
+.launcher-form > .dialog-head {
+  top: 0;
+}
+
+.launcher-form > .dialog-foot {
+  bottom: 0;
+}
+
+.launcher-form > .lstep,
+.lsteps > .lstep {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #1f2226;
+}
+
+.repo-list {
+  height: 168px;
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+  overflow: auto;
+  border: 1px solid var(--line);
+  background: var(--ground);
+}
+
+.repo {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.repo:hover {
+  background: var(--tile);
+}
+
+.repo.is-selected {
+  background: var(--raised);
+  box-shadow: inset 2px 0 0 var(--steel);
+}
+
+.repo-name {
+  font-weight: 600;
+}
+
+.repo-branch {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+.repo-path {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.lnote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.lnote:empty {
+  display: none;
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.radio input {
+  accent-color: var(--steel);
+  margin: 0;
+}
+
+.lrow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lerror {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--rust);
+  font-size: 12.5px;
+}
+
+.lerror:not(:empty) {
+  padding: 10px 16px 0;
+}
+
+/* ---- confirm ---- */
+
+.confirm {
+  width: min(440px, calc(100vw - 48px));
+}
+
+.confirm-text {
+  margin: 0;
+  padding: 16px;
+  color: var(--text);
+}
+
+.confirm-option {
+  padding: 0 16px 14px;
+  color: var(--soft);
+}
+
+/* ---- calm launcher: place as one row of buttons, options under Advanced ---- */
+
+.lrow-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lrow-top .lprogram {
+  flex: 1;
+  min-width: 0;
+}
+
+.lsteps > .fold {
+  padding: 10px 16px;
+  border-bottom: 1px solid #1f2226;
+}
+
+.lwarn {
+  color: var(--amber);
+}
+
+#program-note:empty {
+  display: none;
+}
+
+#program-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.proj-box .tp-row .btn {
+  margin-left: auto;
+}
+
+/* ---- link a pane to a task ---- */
+
+.pick {
+  width: min(520px, calc(100vw - 48px));
+}
+
+.pick-list {
+  height: auto;
+  max-height: 280px;
+}
+
+.pick-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.pick-item .repo-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-item[data-kind='new'] .repo-name {
+  color: var(--steel);
+}
+
+.pick-item[data-kind='unlink'] .repo-name {
+  color: var(--soft);
+  font-weight: 400;
+}
+
+.pick-none {
+  padding: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}

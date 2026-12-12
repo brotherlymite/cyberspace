@@ -21,7 +21,7 @@ use deck_proto::IdError;
 
 pub use names::{slugify, worktree_path};
 pub use repo::{Git, NewWorktree, StatusSummary, WorktreeInfo};
-pub use scan::{RepoInfo, default_roots, scan_repos};
+pub use scan::{RepoInfo, scan_repos};
 pub use seed::SeedSummary;
 
 /// Why a git step failed. Paths and names are shown with `{:?}` or

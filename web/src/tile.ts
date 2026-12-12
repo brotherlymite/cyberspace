@@ -182,7 +182,7 @@ export class TileView {
       task
         ? h('button', { class: 'tile-task', text: task, title: 'Open the task', attrs: { type: 'button' }, on: { click: () => this.host.openTask(task) } })
         : null,
-      local && this.host.remote ? h('span', { class: 'badge', text: 'laptop', title: 'A terminal on this laptop; it ends with the window' }) : null,
+      local ? h('span', { class: 'badge', text: this.host.remote ? 'laptop' : 'window only', title: 'A terminal on this laptop; it ends with the window' }) : null,
       ...actions,
       moreButton('Tile actions', () => this.menu(ended), 'tile-btn more-btn'),
     );

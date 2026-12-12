@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Install Cyberspace on your laptop, not on the VPS.
+# On macOS, installation requires write access to /Applications.
 # Start with Bash, curl, tar with gzip, and either sha256sum or shasum.
 #
 # Laptop dependencies (both modes by default):
@@ -226,7 +227,7 @@ manifest() (
 
 check_owned() {
   if exists "$app"; then
-    [[ -d $app && ! -L $app && -f $receipt && ! -L $receipt ]] || fail "Not installed by this script: $app"
+    [[ -d $app && -O $app && ! -L $app && -f $receipt && ! -L $receipt ]] || fail "Not installed by this script: $app"
     manifest "$app" > "$work/installed"
     cmp -s "$work/installed" "$receipt" || fail "Files changed in $app. Move it aside before continuing."
   fi
@@ -304,7 +305,9 @@ main() {
   receipt=$data/cyberspace/installed.sha256
   [[ $HOME == /* && $HOME != / && $data == /* && $HOME != *[[:cntrl:]]* ]] || fail 'Expected an absolute home and data directory.'
   if [[ $os == Darwin ]]; then
-    parent=$HOME/Applications; name=Cyberspace.app; bin=/Contents/MacOS
+    parent=/Applications; name=Cyberspace.app; bin=/Contents/MacOS
+    [[ -d $parent && -w $parent && -x $parent ]] ||
+      fail "Write access to $parent is required. Run the installer from a Mac administrator account."
   else
     parent=$HOME/.local/opt; name=cyberspace; bin=''
   fi
@@ -344,6 +347,8 @@ main() {
     verify "$file" "$(awk 'NR == 1 { print $1 }' "$file.sha256")"
   done
   if [[ $os == Darwin ]]; then
+    # The private staging folder stays 0700. Other users need to read and run the shared app.
+    chmod -R a+rX,go-w "$stage/$name"
     codesign --verify --strict --deep "$stage/$name"
   else
     [[ -s $programs/icon.png ]] || fail 'Missing desktop icon.'

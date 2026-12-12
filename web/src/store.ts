@@ -333,6 +333,17 @@ export class Store {
     this.workspaces.set(ws.id, ws);
   }
 
+  /** A VPS workspace can keep syncing after its agent exits. A local checkout is free then. */
+  checkoutInUse(repo: string, remote: boolean): boolean {
+    if (remote) {
+      for (const ws of this.workspaces.values()) if (ws.laptop_folder === repo) return true;
+    }
+    for (const pane of this.panes.values()) {
+      if (pane.kind === 'agent' && pane.cwd === repo && !paneEnded(pane)) return true;
+    }
+    return false;
+  }
+
   /** The project of a laptop repo folder, if it is one. */
   projectForRepo(repo: string): ProjectInfo | null {
     for (const p of this.projects.values()) if (p.repo === repo) return p;

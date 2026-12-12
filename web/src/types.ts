@@ -707,8 +707,10 @@ export interface AppInfo {
   host?: string;
   deck: string;
   home: string;
-  /** Mutagen on the laptop: its version, or its path when the version cannot be read; null when it is not installed. */
-  mutagen: string | null;
+  /** User-selected paths, without probing their contents on startup. */
+  repo_folders: string[];
+  /** Whether VPS setup can find Mutagen on the login PATH. */
+  mutagen_installed: boolean;
 }
 
 /** The settings as the file holds them (`settings_get`, `settings_set`). */
@@ -769,12 +771,16 @@ export interface SecretFinding {
 }
 
 /** The answer of `project_preflight`: what adding the repo means (SPEC 10.2, Checking). */
-export interface Preflight {
+export type Preflight = {
   repo: string;
   name: string;
   default_branch: string;
   head_commit: string;
-  mode: AppMode;
+  existing: ProjectInfo | null;
+} & ({ mode: 'local' } | RemotePreflight);
+
+interface RemotePreflight {
+  mode: 'remote';
   /** What will sync or seed. */
   files: number;
   bytes: number;
@@ -785,7 +791,6 @@ export interface Preflight {
   secrets_found: SecretFinding[];
   /** Files that can run code on the laptop. */
   laptop_code: string[];
-  existing: ProjectInfo | null;
 }
 
 /** Where `workspace_start` puts the laptop folder (SPEC 10.4, Place). */
@@ -834,6 +839,12 @@ export interface WorkspaceRemoval {
   removed: boolean;
   /** Why the laptop worktree was kept. Untrusted. */
   kept_reason: string | null;
+}
+
+/** Keep usable repos visible when another chosen folder cannot be read. */
+export interface RepoScan {
+  repos: RepoInfo[];
+  unavailable: string[];
 }
 
 export interface RepoInfo {

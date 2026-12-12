@@ -26,7 +26,6 @@ use deck_sync::{
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::config::Mode;
 use crate::places::{ProjectPlace, check_repo};
 use crate::ssh::{self, Input, Tty};
 use crate::work::{Ctx, MAX_MESSAGE, Remote, ecosystems, fit, path_text, walk};
@@ -52,7 +51,21 @@ pub struct Preflight {
     pub default_branch: String,
     /// The tip of the default branch: the commit the seed is made from.
     pub head_commit: String,
-    pub mode: Mode,
+    pub existing: Option<ProjectInfo>,
+    #[serde(flatten)]
+    pub destination: Destination,
+}
+
+/// Only a VPS needs a file survey before the user confirms the transfer.
+#[derive(Debug, Serialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum Destination {
+    Local,
+    Remote(Survey),
+}
+
+#[derive(Debug, Serialize)]
+pub struct Survey {
     /// Files and links that will sync and seed, and their bytes.
     pub files: u64,
     pub bytes: u64,
@@ -60,7 +73,6 @@ pub struct Preflight {
     pub stays_home: StaysHome,
     pub secrets_found: Vec<SecretHit>,
     pub laptop_code: Vec<String>,
-    pub existing: Option<ProjectInfo>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -82,12 +94,8 @@ pub struct SecretHit {
 
 /// Read the repo on the laptop and say what taking it in means.
 pub fn preflight(ctx: &Ctx, repo: &Path) -> Result<Preflight, String> {
-    let policy = ctx.policy(repo, repo)?;
-    let mode = match ctx.remote() {
-        Some(_) => Mode::Remote,
-        None => Mode::Local,
-    };
-    let mut report = survey(repo, &policy, mode)?;
+    let policy = ctx.remote().map(|_| ctx.policy(repo, repo)).transpose()?;
+    let mut report = inspect(repo, policy.as_ref())?;
     // Only a hint: when deckd cannot be asked, setup still finds the project.
     report.existing = ctx
         .call::<Vec<ProjectInfo>>(Request::ProjectList)
@@ -97,11 +105,31 @@ pub fn preflight(ctx: &Ctx, repo: &Path) -> Result<Preflight, String> {
 }
 
 /// The laptop part of the preflight: no deckd, no network.
-fn survey(repo: &Path, policy: &Policy, mode: Mode) -> Result<Preflight, String> {
+fn inspect(repo: &Path, policy: Option<&Policy>) -> Result<Preflight, String> {
     let git = Git::open(repo).map_err(|e| e.to_string())?;
     let default_branch = guess_default_branch(&git)?;
-    let head_commit = git.commit(&default_branch).map_err(|e| e.to_string())?;
+    let head_commit = git
+        .commit(&branch_ref(&default_branch))
+        .map_err(|e| e.to_string())?;
+    let name = repo
+        .file_name()
+        .map(|n| clean_line(&n.to_string_lossy(), 200))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "repo".into());
+    Ok(Preflight {
+        repo: path_text(repo)?.to_owned(),
+        name,
+        default_branch,
+        head_commit,
+        existing: None,
+        destination: match policy {
+            Some(policy) => Destination::Remote(survey(repo, policy)),
+            None => Destination::Local,
+        },
+    })
+}
 
+fn survey(repo: &Path, policy: &Policy) -> Survey {
     let mut files = 0u64;
     let mut bytes = 0u64;
     let mut laptop_code = Vec::new();
@@ -133,17 +161,7 @@ fn survey(repo: &Path, policy: &Policy, mode: Mode) -> Result<Preflight, String>
             rule: f.rule,
         })
         .collect();
-    let name = repo
-        .file_name()
-        .map(|n| clean_line(&n.to_string_lossy(), 200))
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "repo".into());
-    Ok(Preflight {
-        repo: path_text(repo)?.to_owned(),
-        name,
-        default_branch,
-        head_commit,
-        mode,
+    Survey {
         files,
         bytes,
         ecosystems: ecosystems(policy),
@@ -154,8 +172,7 @@ fn survey(repo: &Path, policy: &Policy, mode: Mode) -> Result<Preflight, String>
         },
         secrets_found,
         laptop_code,
-        existing: None,
-    })
+    }
 }
 
 /// `main`, `master` or `trunk` when the repo has one, else the branch
@@ -457,10 +474,8 @@ fn set(
     }))
 }
 
-/// Checking: the repo and its default branch, the sync rules, and in
-/// remote mode Mutagen, the sync host and a deckd that runs as a remote
-/// deck. Returns the ecosystems found. All laptop facts come from the
-/// record.
+/// Both modes need the repo and its default branch. Only a VPS needs
+/// sync rules, Mutagen and a remote deck.
 fn check(ctx: &Ctx, place: &ProjectPlace) -> Result<Vec<String>, String> {
     let repo = check_repo(&place.repo)?;
     let git = Git::open(&repo).map_err(|e| e.to_string())?;
@@ -471,13 +486,13 @@ fn check(ctx: &Ctx, place: &ProjectPlace) -> Result<Vec<String>, String> {
                 clean_line(&place.default_branch, 100)
             )
         })?;
-    let repo = repo.as_path();
-    let policy = ctx.policy(repo, repo)?;
-    if let Some(remote) = ctx.remote() {
-        remote.sync_host.clone()?;
-        ctx.mutagen()?;
-        remote_host_mode(ctx, remote)?;
-    }
+    let Some(remote) = ctx.remote() else {
+        return Ok(Vec::new());
+    };
+    let policy = ctx.policy(&repo, &repo)?;
+    remote.sync_host.as_ref().map_err(Clone::clone)?;
+    ctx.mutagen()?;
+    remote_host_mode(ctx, remote)?;
     Ok(ecosystems(&policy))
 }
 
@@ -632,11 +647,17 @@ mod tests {
         git(&repo, &["commit", "-q", "-m", "first"]);
 
         let policy = build_policy(&repo, &PolicyOptions::default()).unwrap();
-        let report = survey(&repo, &policy, Mode::Remote).unwrap();
-
-        assert_eq!(report.name, "shop");
-        assert_eq!(report.default_branch, "main");
-        assert_eq!(report.head_commit.len(), 40);
+        let preflight = inspect(&repo, Some(&policy)).unwrap();
+        assert_eq!(preflight.name, "shop");
+        assert_eq!(preflight.default_branch, "main");
+        assert_eq!(preflight.head_commit.len(), 40);
+        assert!(preflight.existing.is_none());
+        let wire = serde_json::to_value(&preflight).unwrap();
+        assert_eq!(wire["mode"], "remote");
+        assert_eq!(wire["stays_home"]["count"], 2);
+        let Destination::Remote(report) = preflight.destination else {
+            panic!("expected the VPS survey");
+        };
         assert_eq!(report.ecosystems, ["node"]);
         // package.json, the lockfile, src/aws.js, the hook and the template.
         assert_eq!(report.files, 5, "{report:?}");
@@ -652,7 +673,42 @@ mod tests {
         assert_eq!(report.secrets_found[0].line, 1);
         assert_eq!(report.secrets_found[0].rule, "aws-access-key");
         assert_eq!(report.laptop_code, ["package.json", ".husky/pre-commit"]);
-        assert!(report.existing.is_none());
+    }
+
+    #[test]
+    fn local_projects_ignore_invalid_vps_rules_and_need_no_mutagen() {
+        use crate::config::RepoSync;
+        use crate::places::Places;
+        use crate::work::{Where, testing};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = testing::repo(&tmp.path().join("shop"));
+        let mut ctx = testing::ctx(
+            testing::link(),
+            Where::Local,
+            Err("no Mutagen".into()),
+            Places::new(tmp.path().join("record")),
+        );
+        ctx.sync_rules.push(RepoSync {
+            repo: repo.clone(),
+            rules: UserSyncConfig {
+                allow: vec!["*.pem".into()],
+                ..UserSyncConfig::default()
+            },
+        });
+        assert!(ctx.policy(&repo, &repo).is_err());
+        let report = preflight(&ctx, &repo).unwrap();
+        let wire = serde_json::to_value(&report).unwrap();
+        assert_eq!(wire["mode"], "local");
+        assert_eq!(wire["default_branch"], "main");
+        assert!(wire.get("stays_home").is_none());
+        let mut place = ProjectPlace {
+            repo,
+            default_branch: report.default_branch,
+        };
+        assert!(check(&ctx, &place).unwrap().is_empty());
+        place.default_branch = "missing".into();
+        assert!(check(&ctx, &place).unwrap_err().contains("missing"));
     }
 
     #[test]

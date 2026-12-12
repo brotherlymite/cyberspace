@@ -1188,6 +1188,13 @@
   flex-wrap: wrap;
 }
 
+.set-repo-path {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 .set-row > .seg {
   margin-left: auto;
 }

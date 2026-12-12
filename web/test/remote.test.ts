@@ -89,6 +89,23 @@ test('a sync report with an unknown badge or a bad count is refused', () => {
   assert.equal(parseSyncEvent({ workspace: 'ws-1', report: { badge: 'error', at: 1 }, old_sessions: 0, laptop_folder: null }).laptop_folder, null);
 });
 
+test('adding a local project needs no VPS file survey', () => {
+  const local = { repo: '/r/shop', name: 'shop', default_branch: 'main', head_commit: 'a'.repeat(40), mode: 'local', existing: null };
+  assert.deepEqual(parsePreflight(local), local);
+  refused(() => parsePreflight({ ...local, mode: 'remote' }), /^preflight\.stays_home/);
+});
+
+test('a failed local agent frees the checkout but a VPS workspace still uses it', () => {
+  const store = new Store();
+  const cwd = project.repo;
+  store.upsertWorkspace(workspace('ws-3', cwd, { laptop_folder: cwd }));
+  store.upsert(pane(cwd));
+  assert.ok(store.checkoutInUse(cwd, false));
+  store.upsert(pane(cwd, { lamp: 'error', exit: 7 }));
+  assert.ok(!store.checkoutInUse(cwd, false));
+  assert.ok(store.checkoutInUse(cwd, true));
+});
+
 test('the preflight report parses, with and without an existing project', () => {
   const raw = {
     repo: '/r/shop',
@@ -105,6 +122,7 @@ test('the preflight report parses, with and without an existing project', () => 
     existing: null,
   };
   const p = parsePreflight(raw);
+  assert.equal(p.mode, 'remote');
   assert.equal(p.existing, null);
   assert.equal(p.stays_home.count, 812);
   assert.deepEqual(p.secrets_found, [{ path: 'config/dev.json', line: 12, rule: 'aws-key' }]);
@@ -230,8 +248,8 @@ test('the stage list marks done, active and failed stages', () => {
   const failed = stageSteps([ev('laptop'), ev('workdir'), ev('sync'), ev('error', 'mutagen: no such host')], true);
   assert.deepEqual(failed.map((s) => [s.stage, s.state]).slice(2, 3), [['sync', 'failed']]);
   assert.equal(failed[2]?.detail, 'mutagen: no such host');
-  assert.deepEqual(stageSteps([ev('error', 'not a repo')], false).map((s) => s.state), ['failed', 'pending', 'pending']);
-  assert.deepEqual(stageSteps([ev('laptop'), ev('workdir')], false).map((s) => s.stage), ['laptop', 'workdir', 'ready']);
+  assert.deepEqual(stageSteps([ev('error', 'not a repo')], false).map((s) => s.state), ['failed', 'pending']);
+  assert.deepEqual(stageSteps([ev('laptop'), ev('ready')], false).map((s) => [s.stage, s.state]), [['laptop', 'done'], ['ready', 'done']]);
 });
 
 test('slugs are lowercase ASCII with dashes, at most 40 characters', () => {

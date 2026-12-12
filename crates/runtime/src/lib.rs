@@ -1,7 +1,7 @@
 //! tmux control for deckd (SPEC 12).
 //!
-//! The deck runs one tmux server of its own (`tmux -L cyberspace`) and one
-//! tmux session for each pane. The session name is the pane id. Every call
+//! The deck runs its own tmux servers and one tmux session for each
+//! pane. The session name is the pane id. Every call
 //! runs tmux with an argv, never through a shell. Sessions are named with
 //! the exact form `=<name>:` so tmux never matches a name by prefix; a pane's
 //! screen and keys are addressed by its tmux pane id (`%12`), so a window
@@ -29,15 +29,14 @@ const SCRUB_ENV: &[&str] = &[
     "TMUX",
     "TMUX_PANE",
     "DECK_PANE",
+    "DECK_LOCAL_APP",
     "DECK_HARNESS",
     "DECK_WORKSPACE",
     "DECK_TASK",
 ];
 
-/// Server and global options (SPEC 12). `exit-empty off` keeps the server
-/// and these options alive while it has no sessions.
+/// Server and global options (SPEC 12).
 const OPTIONS: &[(&str, &str, &str)] = &[
-    ("-s", "exit-empty", "off"),
     ("-s", "focus-events", "on"),
     ("-s", "set-clipboard", "on"),
     ("-s", "escape-time", "10"),
@@ -184,11 +183,18 @@ impl SessionInfo {
 pub struct Tmux {
     socket: String,
     program: PathBuf,
+    generation: Option<u64>,
 }
 
 impl Tmux {
     /// A handle on the server `tmux -L <socket>`. This does not start it.
     pub fn new(socket: &str) -> Result<Self, TmuxError> {
+        Self::for_generation(socket, None)
+    }
+
+    /// A Mac app can start a fresh server without disturbing older panes.
+    /// Only a numeric suffix can come from the store or an attach reply.
+    pub fn for_generation(socket: &str, generation: Option<u64>) -> Result<Self, TmuxError> {
         let ok = !socket.is_empty()
             && socket.len() <= 64
             && !socket.starts_with('-')
@@ -199,9 +205,18 @@ impl Tmux {
             return Err(TmuxError::BadSocket(socket.to_owned()));
         }
         Ok(Self {
-            socket: socket.to_owned(),
+            socket: match generation {
+                Some(n) => format!("{socket}-{n}"),
+                None => socket.to_owned(),
+            },
             program: find_tmux(),
+            generation,
         })
+    }
+
+    /// The Mac server's boot id, or None for the shared server.
+    pub fn generation(&self) -> Option<u64> {
+        self.generation
     }
 
     pub fn socket(&self) -> &str {
@@ -215,6 +230,8 @@ impl Tmux {
 
     fn command(&self) -> Command {
         let mut cmd = Command::new(&self.program);
+        // The server outlives deckd and its state folder.
+        cmd.current_dir("/").env("PWD", "/");
         cmd.arg("-L").arg(&self.socket);
         for name in SCRUB_ENV {
             cmd.env_remove(name);
@@ -255,7 +272,7 @@ impl Tmux {
 
     /// Start the server when it does not run, and set the deck's options.
     pub fn ensure_server(&self) -> Result<(), TmuxError> {
-        let args = options_args();
+        let args = options_args(false);
         self.run("start-server", &args)?;
         Ok(())
     }
@@ -280,6 +297,7 @@ impl Tmux {
         if !(1..=10_000).contains(&cols) || !(1..=10_000).contains(&rows) {
             return Err(TmuxError::Invalid(format!("bad size {cols}x{rows}")));
         }
+        let argv = pane_command(cwd, argv);
         let cwd = escape_format(cwd);
         let cols = cols.to_string();
         let rows = rows.to_string();
@@ -287,9 +305,8 @@ impl Tmux {
             .iter()
             .map(|(k, v)| escape(&format!("{k}={v}")).into_owned())
             .collect();
-        let argv: Vec<Cow<'_, str>> = argv.iter().map(|a| escape(a)).collect();
 
-        let mut args = options_args();
+        let mut args = options_args(self.generation.is_some());
         args.extend([
             ";",
             "new-session",
@@ -309,7 +326,7 @@ impl Tmux {
         for pair in &pairs {
             args.extend(["-e", pair.as_str()]);
         }
-        args.extend(["--", "/usr/bin/env"]);
+        args.push("--");
         args.extend(argv.iter().map(|a| a.as_ref()));
         let out = self.run_spawn("new-session", &args, env)?;
         let line = out
@@ -340,17 +357,17 @@ impl Tmux {
     ) -> Result<(), TmuxError> {
         check_command(cwd, argv, env)?;
         let target = pane.target();
+        let argv = pane_command(cwd, argv);
         let cwd = escape_format(cwd);
         let pairs: Vec<String> = env
             .iter()
             .map(|(k, v)| escape(&format!("{k}={v}")).into_owned())
             .collect();
-        let argv: Vec<Cow<'_, str>> = argv.iter().map(|a| escape(a)).collect();
         let mut args = vec!["respawn-pane", "-k", "-t", &target, "-c", &cwd];
         for pair in &pairs {
             args.extend(["-e", pair.as_str()]);
         }
-        args.extend(["--", "/usr/bin/env"]);
+        args.push("--");
         args.extend(argv.iter().map(|a| a.as_ref()));
         self.run_spawn("respawn-pane", &args, env)?;
         Ok(())
@@ -513,9 +530,11 @@ fn find_tmux() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tmux"))
 }
 
-fn options_args<'a>() -> Vec<&'a str> {
-    let mut args = vec!["start-server"];
-    for (scope, name, value) in OPTIONS {
+fn options_args<'a>(exit_empty: bool) -> Vec<&'a str> {
+    // A Mac server can go away with its last pane. Other servers stay up.
+    let empty = if exit_empty { "on" } else { "off" };
+    let mut args = vec!["start-server", ";", "set-option", "-s", "exit-empty", empty];
+    for &(scope, name, value) in OPTIONS {
         args.extend([";", "set-option", scope, name, value]);
     }
     args
@@ -552,6 +571,22 @@ fn escape(arg: &str) -> Cow<'_, str> {
 /// starts a format, `##` is a plain `#`.
 fn escape_format(arg: &str) -> String {
     escape(&arg.replace('#', "##")).into_owned()
+}
+
+/// tmux can skip `-c` when its own starting folder was deleted. On macOS,
+/// enter the folder in the child too, so even an old server starts the
+/// program in the right place or not at all. BusyBox env lacks `-C`.
+fn pane_command<'a>(cwd: &'a str, argv: &'a [String]) -> Vec<Cow<'a, str>> {
+    let mac = cfg!(target_os = "macos");
+    let mut command = Vec::with_capacity(argv.len() + if mac { 4 } else { 1 });
+    command.push(Cow::Borrowed("/usr/bin/env"));
+    if mac {
+        let dir = escape(cwd);
+        let pwd = format!("PWD={dir}");
+        command.extend([Cow::Borrowed("-C"), dir, Cow::Owned(pwd)]);
+    }
+    command.extend(argv.iter().map(|a| escape(a)));
+    command
 }
 
 fn check_command(

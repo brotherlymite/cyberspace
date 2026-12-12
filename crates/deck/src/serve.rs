@@ -129,7 +129,7 @@ fn new_boot() -> u64 {
 
 pub(crate) struct Deckd {
     pub(crate) paths: Paths,
-    tmux: Tmux,
+    tmux: Arc<Tmux>,
     boot: u64,
     host: Host,
     /// `[host] remote = true`: workdirs are copies of project seeds, and
@@ -164,6 +164,8 @@ pub(crate) struct Deckd {
 /// A pane and the state engine's memory of its screen.
 struct Live {
     row: PaneRow,
+    /// Pane numbers are unique only inside the server that started them.
+    server: Arc<Tmux>,
     born: Instant,
     activity: i64,
     captured: Option<Instant>,
@@ -378,9 +380,19 @@ impl Deckd {
         let settings = load_settings(&paths.config)?;
         let work = Work::at(paths.layout.work.clone())?;
         let store = Store::open(&paths.db).map_err(|e| e.to_string())?;
-        let tmux = Tmux::new(&tmux_socket()).map_err(|e| e.to_string())?;
-        if let Err(e) = tmux.ensure_server() {
-            log.line(format!("tmux: {e}"));
+        // A detached Mac server can outlive the app that had access to Desktop.
+        // Start new panes under this app, but leave older sessions on their server.
+        let socket = tmux_socket();
+        let local_app = cfg!(target_os = "macos")
+            && !settings.remote
+            && std::env::var_os("DECK_LOCAL_APP").is_some();
+        let tmux = Arc::new(
+            Tmux::for_generation(&socket, local_app.then_some(boot)).map_err(|e| e.to_string())?,
+        );
+        if !local_app {
+            if let Err(e) = tmux.ensure_server() {
+                log.line(format!("tmux: {e}"));
+            }
         }
         let deck_path =
             std::env::current_exe().map_err(|e| format!("cannot find the deck binary: {e}"))?;
@@ -398,15 +410,36 @@ impl Deckd {
             .map_err(|e| e.to_string())?
             .into_iter()
             .collect();
-        // Sessions the store forgot keep their names: new ids go above them.
-        let sessions = tmux.list_sessions().unwrap_or_default();
-        if let Some(top) = sessions
-            .iter()
-            .filter_map(SessionInfo::pane)
-            .map(|p| p.number())
-            .max()
-        {
-            store.reserve(top).map_err(|e| e.to_string())?;
+        let mut servers = BTreeMap::new();
+        if !local_app {
+            servers.insert(None, Arc::clone(&tmux));
+        }
+        for row in &rows {
+            if let std::collections::btree_map::Entry::Vacant(slot) = servers.entry(row.tmux_boot) {
+                let server =
+                    Tmux::for_generation(&socket, row.tmux_boot).map_err(|e| e.to_string())?;
+                slot.insert(Arc::new(server));
+            }
+        }
+        let mut running = BTreeMap::new();
+        for (&generation, server) in &servers {
+            let sessions = server.list_sessions().unwrap_or_default();
+            // Sessions the store forgot keep their names: new ids go above them.
+            if let Some(top) = sessions
+                .iter()
+                .filter_map(SessionInfo::pane)
+                .map(|p| p.number())
+                .max()
+            {
+                store.reserve(top).map_err(|e| e.to_string())?;
+            }
+            running.insert(
+                generation,
+                sessions
+                    .into_iter()
+                    .map(|s| s.name)
+                    .collect::<BTreeSet<_>>(),
+            );
         }
         let born = Instant::now();
         let panes = rows
@@ -420,6 +453,7 @@ impl Deckd {
                 (
                     row.info.id.clone(),
                     Live {
+                        server: Arc::clone(&servers[&row.tmux_boot]),
                         row,
                         born,
                         activity: 0,
@@ -491,8 +525,7 @@ impl Deckd {
             observer,
             voices: panevoice::PaneVoices::default(),
         };
-        let live: BTreeSet<&str> = sessions.iter().map(|s| s.name.as_str()).collect();
-        state.recover(&live, &log);
+        state.recover(&running, &log);
         log.line(format!(
             "start boot {boot} pid {} tmux -L {}",
             std::process::id(),
@@ -887,9 +920,9 @@ impl Deckd {
                 null()
             }
             Request::PanePaste { pane, text, enter } => {
-                let target = self.tmux_pane(&pane)?;
+                let (server, target) = self.tmux_pane(&pane)?;
                 let text = clean_paste(&text, MAX_PASTE);
-                self.tmux
+                server
                     .paste(target, &text, enter)
                     .map_err(|e| e.to_string())?;
                 null()
@@ -1029,7 +1062,10 @@ impl Deckd {
                 let window = conn.ok_or("only a window connection can start a voice call")?;
                 json(&self.pane_voice_start(&pane, &sdp_offer, window)?)
             }
-            Request::PaneTmux { pane } => json(&self.tmux_pane(&pane)?.to_string()),
+            Request::PaneTmux { pane } => {
+                let (server, target) = self.tmux_pane(&pane)?;
+                json(&(server.generation(), target.to_string()))
+            }
             Request::PaneVoiceStop { pane, call } => {
                 self.pane_voice_stop(&pane, call.as_deref())?;
                 null()
@@ -1053,19 +1089,26 @@ impl Deckd {
         Ok(())
     }
 
-    fn known(&self, pane: &PaneId) -> Result<(), String> {
-        if self.lock().panes.contains_key(pane) {
-            Ok(())
-        } else {
-            Err(no_pane(pane))
+    /// Opening a folder can succeed even when macOS denies reading its contents.
+    fn check_agent_folder(&self, cwd: &str) -> Result<(), String> {
+        if self.tmux.generation().is_some() {
+            fs::read_dir(cwd).and_then(|mut entries| entries.next().transpose()).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    format!("macOS blocked access to {cwd}. Choose the folder again in Cyberspace or allow it in System Settings → Privacy & Security → Files and Folders.")
+                } else {
+                    format!("cannot read {cwd}: {e}")
+                }
+            })?;
         }
+        Ok(())
     }
 
     /// The tmux pane of a deck pane, for its screen and keys.
-    fn tmux_pane(&self, pane: &PaneId) -> Result<TmuxPane, String> {
+    fn tmux_pane(&self, pane: &PaneId) -> Result<(Arc<Tmux>, TmuxPane), String> {
         let st = self.lock();
         let live = st.panes.get(pane).ok_or_else(|| no_pane(pane))?;
         live.tmux_pane
+            .map(|target| (Arc::clone(&live.server), target))
             .ok_or_else(|| format!("the terminal of {pane} is not ready"))
     }
 
@@ -1188,6 +1231,9 @@ impl Deckd {
 
     /// Start a pane in its own tmux session and remember it.
     fn launch(&self, l: Launch) -> Result<PaneInfo, String> {
+        if l.kind == PaneKind::Agent {
+            self.check_agent_folder(&l.cwd)?;
+        }
         let folder = (l.kind == PaneKind::Agent).then(|| agents::real_folder(&l.cwd));
         let id = {
             let mut st = self.lock();
@@ -1270,6 +1316,7 @@ impl Deckd {
             voice: false,
         };
         let row = PaneRow {
+            tmux_boot: self.tmux.generation(),
             info: info.clone(),
             hook_lamp: None,
             state_time: 0,
@@ -1284,6 +1331,7 @@ impl Deckd {
         st.panes.insert(
             id.clone(),
             Live {
+                server: Arc::clone(&self.tmux),
                 row,
                 born: Instant::now(),
                 activity: 0,
@@ -1354,7 +1402,7 @@ impl Deckd {
             "DECK_SOCK".into(),
             self.paths.sock.to_string_lossy().into_owned(),
         );
-        env.insert("DECK_TMUX_SOCKET".into(), self.tmux.socket().to_owned());
+        env.insert("DECK_TMUX_SOCKET".into(), tmux_socket());
         if let Some(h) = harness {
             env.insert("DECK_HARNESS".into(), h.to_owned());
         }
@@ -1371,13 +1419,12 @@ impl Deckd {
     /// template and its session id (SPEC 11.5). After a reboot the tmux
     /// session is gone, so it is made again under the same name.
     fn pane_resume(&self, pane: &PaneId) -> Result<PaneInfo, String> {
-        let (row, session, harness, recorded) = {
+        let (row, session, harness, recorded, server) = {
             let mut st = self.lock();
-            let row = st
-                .panes
-                .get(pane)
-                .map(|l| l.row.clone())
-                .ok_or_else(|| no_pane(pane))?;
+            let live = st.panes.get(pane).ok_or_else(|| no_pane(pane))?;
+            let row = live.row.clone();
+            let recorded = live.tmux_pane;
+            let server = Arc::clone(&live.server);
             if row.info.kind != PaneKind::Agent {
                 return Err(format!("{pane} is not an agent pane"));
             }
@@ -1399,8 +1446,7 @@ impl Deckd {
                 return Err(owner);
             }
             st.pending.insert(pane.clone(), folder);
-            let recorded = st.panes.get(pane).and_then(|l| l.tmux_pane);
-            (row, session, harness, recorded)
+            (row, session, harness, recorded, server)
         };
         self.voice_forget(pane);
         let started = (|| {
@@ -1419,8 +1465,9 @@ impl Deckd {
                 None,
             );
             let cwd = &row.info.cwd;
+            self.check_agent_folder(cwd)?;
             let fail = |e: deck_runtime::TmuxError| e.to_string();
-            let started = match self.tmux.session(pane).map_err(fail)? {
+            let started = match server.session(pane).map_err(fail)? {
                 Some(s) => {
                     // Only the pane the deck started is run again, and only
                     // when its process ended; the session is never killed, so
@@ -1434,18 +1481,16 @@ impl Deckd {
                         return Err(format!("the agent of {pane} still runs in its tmux pane"));
                     }
                     let target = deck.pane;
-                    self.tmux
+                    server
                         .respawn(target, cwd, &plan.argv, &env)
                         .map_err(fail)?;
-                    let pid = self
-                        .tmux
+                    let pid = server
                         .session(pane)
                         .map_err(fail)?
                         .and_then(|n| n.deck_pane(Some(target)).and_then(|p| p.pid));
                     NewPane { pane: target, pid }
                 }
-                None => self
-                    .tmux
+                None => server
                     .new_session(pane, cwd, &plan.argv, &env, COLS, ROWS)
                     .map_err(fail)?,
             };
@@ -1485,8 +1530,13 @@ impl Deckd {
     }
 
     fn pane_close(&self, pane: &PaneId) -> Result<(), String> {
-        self.known(pane)?;
-        self.tmux.kill_session(pane).map_err(|e| e.to_string())?;
+        let server = self
+            .lock()
+            .panes
+            .get(pane)
+            .map(|live| Arc::clone(&live.server))
+            .ok_or_else(|| no_pane(pane))?;
+        server.kill_session(pane).map_err(|e| e.to_string())?;
         let mut st = self.lock();
         st.installs.remove(pane);
         let Some(gone) = st.panes.remove(pane) else {
@@ -1504,9 +1554,8 @@ impl Deckd {
     }
 
     fn pane_capture(&self, pane: &PaneId, lines: u16) -> Result<Captured, String> {
-        let target = self.tmux_pane(pane)?;
-        let text = self
-            .tmux
+        let (server, target) = self.tmux_pane(pane)?;
+        let text = server
             .capture(target, lines.min(MAX_CAPTURE_LINES), false)
             .map_err(|e| e.to_string())?;
         Ok(Captured {
@@ -1549,15 +1598,29 @@ impl Deckd {
     /// install pane ended in this pass.
     fn tick(&self) -> bool {
         let listed_at = Instant::now();
-        let sessions = match self.tmux.list_sessions() {
-            Ok(s) => s,
-            Err(e) => {
-                self.log.line(format!("tmux: {e}"));
-                return false;
+        let mut servers = BTreeMap::new();
+        for live in self.lock().panes.values() {
+            servers
+                .entry(live.row.tmux_boot)
+                .or_insert_with(|| Arc::clone(&live.server));
+        }
+        let mut listings = BTreeMap::new();
+        for (generation, server) in servers {
+            match server.list_sessions() {
+                Ok(sessions) => {
+                    listings.insert(generation, sessions);
+                }
+                Err(e) => self.log.line(format!("tmux: {e}")),
             }
-        };
-        let by_name: HashMap<&str, &SessionInfo> =
-            sessions.iter().map(|s| (s.name.as_str(), s)).collect();
+        }
+        let by_name: HashMap<_, _> = listings
+            .iter()
+            .flat_map(|(&generation, sessions)| {
+                sessions
+                    .iter()
+                    .map(move |s| ((generation, s.name.as_str()), s))
+            })
+            .collect();
 
         let mut installed = false;
         // Panes that ended in this pass; their voice links go.
@@ -1591,7 +1654,10 @@ impl Deckd {
                 // session's current window is; when it left the session, the
                 // deck's pane is gone. Without a record (after a restart) the
                 // session's only pane is taken; with more there is no telling.
-                let session = by_name.get(id.as_str()).copied();
+                if !listings.contains_key(&live.row.tmux_boot) {
+                    continue;
+                }
+                let session = by_name.get(&(live.row.tmux_boot, id.as_str())).copied();
                 let deck = session.and_then(|s| s.deck_pane(live.tmux_pane));
                 // A pane id tmux listed twice: a forged line. Nothing about
                 // this pane is known this time.
@@ -1666,16 +1732,16 @@ impl Deckd {
                 live.activity = deck.activity;
                 live.captured = Some(Instant::now());
                 if let Some(tp) = live.tmux_pane {
-                    screens.push((id, harness.to_owned(), tp));
+                    screens.push((id, harness.to_owned(), Arc::clone(&live.server), tp));
                 }
             }
         }
 
-        for (id, harness, tp) in screens {
+        for (id, harness, server, tp) in screens {
             let Some((rules, has_hooks)) = agents::screen(&harness_set, &harness) else {
                 continue;
             };
-            let Ok(screen) = self.tmux.capture(tp, SCREEN_LINES, false) else {
+            let Ok(screen) = server.capture(tp, SCREEN_LINES, false) else {
                 continue;
             };
             let found = rules.classify(&screen).map(|c| c.lamp);

@@ -234,6 +234,8 @@ pub enum StoreError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneRow {
     pub info: PaneInfo,
+    /// The tmux server that owns this session. None for the shared socket.
+    pub tmux_boot: Option<u64>,
     /// The last lamp a hook reported. Screen rules fall back to it.
     pub hook_lamp: Option<Lamp>,
     /// Unix seconds of the last hook report. Older state files are dropped.
@@ -278,6 +280,18 @@ pub struct SchedRow {
 
 pub struct Store {
     conn: Connection,
+}
+
+/// Uninstall must find old Mac servers without creating or upgrading the store.
+pub fn pane_generations(db: &Path) -> Result<Vec<u64>, StoreError> {
+    let conn = Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT DISTINCT substr(tmux_session, 1, instr(tmux_session, ':') - 1) FROM pane WHERE instr(tmux_session, ':') > 0")?;
+    stmt.query_map([], |r| r.get::<_, String>(0))?
+        .map(|n| {
+            let n = n?;
+            n.parse().map_err(|_| StoreError::Bad(n))
+        })
+        .collect()
 }
 
 impl Store {
@@ -365,7 +379,10 @@ impl Store {
                 i.exit,
                 row.state_time,
                 row.ended,
-                i.id.as_str(),
+                match row.tmux_boot {
+                    Some(boot) => format!("{boot}:{}", i.id),
+                    None => i.id.to_string(),
+                },
                 i.created,
                 i.task.as_ref().map(|t| t.number() as i64),
             ],
@@ -466,7 +483,7 @@ impl Store {
     pub fn panes(&self) -> Result<Vec<PaneRow>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, kind, title, cwd, harness, model, workspace, session_id, lamp, hook_lamp,
-                    unseen, summary, exit_code, state_time, created, ended, task
+                    unseen, summary, exit_code, state_time, created, ended, task, tmux_session
              FROM pane ORDER BY id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -488,6 +505,7 @@ impl Store {
                 r.get::<_, i64>(14)?,
                 r.get::<_, bool>(15)?,
                 r.get::<_, Option<i64>>(16)?,
+                r.get::<_, String>(17)?,
             ))
         })?;
         let mut out = Vec::new();
@@ -510,14 +528,27 @@ impl Store {
                 created,
                 ended,
                 task,
+                tmux_session,
             ) = row?;
             let id = u64::try_from(id)
                 .ok()
                 .filter(|n| *n > 0)
                 .ok_or_else(|| StoreError::Bad(id.to_string()))?;
+            let (boot, name) = match tmux_session.split_once(':') {
+                Some((n, name)) => (
+                    Some(n.parse().map_err(|_| StoreError::Bad(n.into()))?),
+                    name,
+                ),
+                None => (None, tmux_session.as_str()),
+            };
+            let id = PaneId::new(id);
+            if name != id.as_str() {
+                return Err(StoreError::Bad(tmux_session));
+            }
             out.push(PaneRow {
+                tmux_boot: boot,
                 info: PaneInfo {
-                    id: PaneId::new(id),
+                    id,
                     kind: parse::<PaneKind>(&kind)?,
                     title,
                     cwd,
@@ -1186,6 +1217,7 @@ mod tests {
 
     fn row(n: u64) -> PaneRow {
         PaneRow {
+            tmux_boot: None,
             info: PaneInfo {
                 id: PaneId::new(n),
                 kind: PaneKind::Agent,
@@ -1222,6 +1254,7 @@ mod tests {
         let b = store.next_pane().unwrap();
         assert_eq!((a.number(), b.number()), (1, 2));
         let mut r = row(b.number());
+        r.tmux_boot = Some(462);
         r.info.task = Some(TaskId::new(2));
         store.insert(&r, "laptop").unwrap();
         assert_eq!(store.panes().unwrap(), vec![r.clone()]);

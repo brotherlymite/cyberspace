@@ -45,7 +45,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use deck_gitops::RepoInfo;
 use deck_proto::{EventFrame, ProjectId, ProjectInfo, Request, TaskId, WorkspaceId, WorkspaceInfo};
 use deck_sync::{HostKey, Mutagen};
 use serde::Serialize;
@@ -331,14 +330,44 @@ fn term_close(app: State<'_, App>, term: u32) -> Result<(), String> {
     app.terms.close(term)
 }
 
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum FolderAction {
+    Pick,
+    Remove { path: String },
+}
+
+/// Only the native picker can add paths. Removing a path never deletes files.
+/// A cancelled picker leaves the config and the launcher's cached scan alone.
 #[tauri::command]
-async fn repos_scan(app: State<'_, App>) -> Result<Vec<RepoInfo>, String> {
+async fn repo_folders(
+    app: State<'_, App>,
+    action: FolderAction,
+) -> Result<Option<Vec<PathBuf>>, String> {
+    use config::FolderChange;
     let home = app.home.clone();
     blocking(move || {
-        let roots = config::load(&home)?.roots(&home);
-        Ok(deck_gitops::scan_repos(&roots, 4))
+        let change = match action {
+            FolderAction::Pick => {
+                let Some(paths) = rfd::FileDialog::new()
+                    .set_title("Choose folders with Git repositories")
+                    .pick_folders()
+                else {
+                    return Ok(None);
+                };
+                FolderChange::Add(paths)
+            }
+            FolderAction::Remove { path } => FolderChange::Remove(path),
+        };
+        config::repo_folders(&home, change).map(Some)
     })
     .await
+}
+
+#[tauri::command]
+async fn repos_scan(app: State<'_, App>) -> Result<repos::RepoScan, String> {
+    let home = app.home.clone();
+    blocking(move || repos::scan(&home, config::load(&home)?.scan)).await
 }
 
 #[tauri::command]
@@ -490,9 +519,10 @@ struct AppInfo {
     /// host in remote mode. Empty when none was found on the laptop.
     deck: String,
     home: String,
-    /// Mutagen on the laptop: its version, or its path when the version
-    /// cannot be read; `None` when it is not on the login PATH.
-    mutagen: Option<String>,
+    /// Saved paths only. Starting the app does not read these folders.
+    repo_folders: Vec<PathBuf>,
+    /// Settings can show a missing tool without running it at startup.
+    mutagen_installed: bool,
 }
 
 #[tauri::command]
@@ -519,7 +549,8 @@ async fn app_info(app: State<'_, App>) -> Result<AppInfo, String> {
             host,
             deck,
             home: home.display().to_string(),
-            mutagen: work::mutagen_binary().map(|m| work::mutagen_version(&m)),
+            repo_folders: config.scan,
+            mutagen_installed: work::mutagen_binary().is_some(),
         })
     })
     .await
@@ -696,9 +727,9 @@ async fn host_terminal(
 }
 
 /// A plain terminal on the laptop: your login shell (`$SHELL -l`) in a local
-/// PTY, in your home folder, with the login PATH. The window offers it next
-/// to the host's terminals in remote mode. It is not a pane: nothing keeps
-/// it in tmux, so it ends with the window. Returns a terminal id; its output
+/// PTY, in your home folder, with the login PATH. The app starts it directly
+/// so macOS can attribute file access to this window rather than an old
+/// tmux server. It ends with the window. Returns a terminal id; its output
 /// and end come like those of `term_open`.
 #[tauri::command]
 async fn local_terminal(
@@ -820,6 +851,9 @@ fn launch(home: &Path) -> Result<Launch, String> {
         Place::Local => {
             let mut command = std::process::Command::new(deckbin::locate()?);
             command.arg("attach").env("PATH", &login.path);
+            // New local panes need this app's macOS folder permissions.
+            #[cfg(target_os = "macos")]
+            command.env("DECK_LOCAL_APP", "1");
             Ok(Launch {
                 command,
                 note,
@@ -843,6 +877,7 @@ fn main() -> ExitCode {
             term_write,
             term_resize,
             term_close,
+            repo_folders,
             repos_scan,
             repo_status,
             app_info,
@@ -885,14 +920,11 @@ fn main() -> ExitCode {
             })?;
             let shared = Arc::new(Shared::default());
             let events: Arc<dyn Events> = Arc::new(WindowEvents(app.handle().clone()));
-            let (mon_home, mon_link, mon_shared, mon_events) = (
-                home.clone(),
-                Arc::clone(&link),
-                Arc::clone(&shared),
-                Arc::clone(&events),
-            );
-            syncmon::start(move || {
-                Ctx::from_settings(&mon_home, &mon_link, &mon_shared, &mon_events)
+            let mon_link = Arc::clone(&link);
+            let mon_shared = Arc::clone(&shared);
+            let mon_events = Arc::clone(&events);
+            syncmon::start(home.clone(), move |home| {
+                Ctx::from_settings(home, &mon_link, &mon_shared, &mon_events)
             })?;
             app.manage(App {
                 link,

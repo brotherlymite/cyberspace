@@ -140,7 +140,7 @@
             <p class="empty-text" id="empty-text">There is no deck to show. Open Cyberspace from the app.</p>
             <div class="empty-acts" id="empty-acts" hidden>
               <button class="btn btn-primary" type="button" id="empty-terminal" title="Leader Enter">New terminal</button>
-              <button class="btn btn-ghost" type="button" id="empty-agent" title="Leader n">Start an agent</button>
+              <button class="btn btn-ghost" type="button" id="empty-settings">Settings</button>
             </div>
           </div>
         </div>
@@ -293,7 +293,10 @@
       <button class="icon-btn" type="button" id="launcher-close" title="Close (Esc)" aria-label="Close">×</button>
     </div>
     <section class="lstep">
-      <input class="input" id="repo-q" type="search" placeholder="Search projects and repos" spellcheck="false" aria-label="Project">
+      <div class="repo-search">
+        <input class="input" id="repo-q" type="search" placeholder="Search projects and repos" spellcheck="false" aria-label="Project">
+        <button class="btn btn-small" id="repo-pick" type="button" title="Choose one or more folders to search on this laptop">Choose repo folders…</button>
+      </div>
       <ul class="repo-list" id="repo-list" role="listbox" aria-label="Projects and repos"></ul>
       <p class="lnote" id="repo-note"></p>
       <div class="proj-box" id="proj-box" hidden></div>

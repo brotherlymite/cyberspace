@@ -7,6 +7,7 @@ import type { Request } from './types.ts';
 const tauri = window.__TAURI__;
 
 export const inTauri = Boolean(tauri?.core?.invoke && tauri?.event?.listen);
+export const isMac = navigator.userAgent.includes('Macintosh');
 
 export function invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown> {
   if (!tauri) return Promise.reject(new Error('not running inside the Cyberspace app'));

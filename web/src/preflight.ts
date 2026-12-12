@@ -67,7 +67,6 @@ export class PreflightDialog {
     fill(
       this.body,
       h('p', { class: 'pf-loading', text: `Checking ${tildify(repo, this.host.home)}…` }),
-      h('p', { class: 'lnote', text: 'Nothing leaves this laptop yet.' }),
     );
     const result = new Promise<ProjectInfo | null>((resolve) => {
       this.done = resolve;
@@ -121,13 +120,18 @@ export class PreflightDialog {
     name.value = r.name;
     this.nameIn = name;
     this.titleEl.textContent = `Add project · ${cleanLine(r.name, 60)}`;
-    const home = r.stays_home;
-    const n = (x: number): string => x.toLocaleString('en');
-    const eco = r.ecosystems.length ? r.ecosystems.map((e) => cleanLine(e, 32)).join(', ') : 'no ecosystem found';
-    const runs = r.laptop_code.length ? `${r.laptop_code.length} file${r.laptop_code.length === 1 ? '' : 's'} can run code here` : 'no hooks or tasks';
-    const lines = remote
-      ? [`${n(r.files)} files · ${sizeText(r.bytes)} sync to the VPS`, `${n(home.count)} stay on this laptop · ${eco}`, runs]
-      : [`${n(r.files)} files · ${sizeText(r.bytes)}`, eco, runs];
+    let lines: string[];
+    if (remote) {
+      const eco = r.ecosystems.length ? r.ecosystems.map((e) => cleanLine(e, 32)).join(', ') : 'no ecosystem found';
+      const count = r.laptop_code.length;
+      lines = [
+        `${r.files.toLocaleString('en')} files · ${sizeText(r.bytes)} sync to the VPS`,
+        `${r.stays_home.count.toLocaleString('en')} stay on this laptop · ${eco}`,
+        count ? `${count} file${count === 1 ? '' : 's'} can run code here` : 'no hooks or tasks',
+      ];
+    } else {
+      lines = [tildify(r.repo, this.host.home), `Default branch: ${cleanLine(r.default_branch, 120)}`];
+    }
     fill(
       this.body,
       h(
@@ -137,14 +141,14 @@ export class PreflightDialog {
         h('ul', { class: 'pf-summary' }, lines.map((l) => h('li', { text: l }))),
         r.existing ? h('p', { class: 'pf-existing' }, `Already project ${r.existing.id} `, stageChip(r.existing.stage), '. Adding it again runs its stages again.') : null,
       ),
-      r.secrets_found.length
+      remote && r.secrets_found.length
         ? h(
             'section',
             { class: 'pf-sec pf-warn', attrs: { role: 'alert' } },
             h('div', { class: 'micro pf-warn-head', text: `Possible secrets · ${r.secrets_found.length}` }),
             h('p', {
               class: 'pf-warn-text',
-              text: remote ? 'These would sync to the VPS. Remove them or add them to .gitignore first.' : 'Agents on this laptop can read these.',
+              text: 'These would sync to the VPS. Remove them or add them to .gitignore first.',
             }),
             h(
               'ul',
@@ -155,7 +159,7 @@ export class PreflightDialog {
             ),
           )
         : null,
-      h(
+      remote ? h(
         'section',
         { class: 'pf-sec' },
         fold('pf-details', 'Details', [
@@ -164,21 +168,13 @@ export class PreflightDialog {
             { class: 'facts pf-facts' },
             fact('Repo', tildify(r.repo, this.host.home)),
             fact('Default', `${cleanLine(r.default_branch, 120)} at ${r.head_commit.slice(0, 12)}`),
-            fact('Mode', remote ? 'agents run on the VPS' : 'agents run on this laptop'),
+            fact('Mode', 'agents run on the VPS'),
           ),
-          remote
-            ? [
-                pathList('Secrets that stay here', home.secrets, 'None found.'),
-                pathList('Dependencies and build output that stay here', home.dependencies, 'None found.'),
-              ]
-            : null,
-          pathList(
-            remote ? 'Can run code on your laptop (flagged when the sync changes them)' : 'Can run code on your laptop (the deck never runs git hooks)',
-            r.laptop_code,
-            'None found.',
-          ),
+          pathList('Secrets that stay here', r.stays_home.secrets, 'None found.'),
+          pathList('Dependencies and build output that stay here', r.stays_home.dependencies, 'None found.'),
+          pathList('Can run code on your laptop (flagged when the sync changes them)', r.laptop_code, 'None found.'),
         ]),
-      ),
+      ) : null,
     );
   }
 }

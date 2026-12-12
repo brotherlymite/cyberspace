@@ -17,6 +17,7 @@ import {
 import { cleanLine } from './text.ts';
 import { TileView, type TileHost } from './tile.ts';
 import type { PaneId, PaneInfo } from './types.ts';
+import { isLocalPane } from './wire.ts';
 
 /** Space between tiles; the dividers fill it. */
 export const GAP = 6;
@@ -55,7 +56,8 @@ export class Stage {
   }
 
   view(id: PaneId): TileView | undefined {
-    return this.views.get(id);
+    const view = this.views.get(id);
+    return view?.el.hidden ? undefined : view;
   }
 
   allViews(): IterableIterator<TileView> {
@@ -79,10 +81,16 @@ export class Stage {
         this.views.set(t.id, v);
         this.el.append(v.el);
       }
+      if (v.el.hidden) v.el.hidden = false;
       v.update(pane, t, this.host.focusId === t.id);
     }
     for (const [id, v] of this.views) {
-      if (!keep.has(id)) {
+      if (keep.has(id)) continue;
+      // A direct shell has no tmux session to reattach to. Keep its PTY
+      // and scrollback across wall changes, hiding, and zoom.
+      if (panes.has(id) && isLocalPane(id)) {
+        if (!v.el.hidden) v.el.hidden = true;
+      } else {
         v.dispose();
         this.views.delete(id);
       }

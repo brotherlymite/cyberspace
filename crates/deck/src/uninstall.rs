@@ -49,7 +49,10 @@ pub fn run(yes: bool, mutagen: bool) -> Result<(), String> {
             root.display()
         ));
     }
-    refuse_live_panes()?;
+    refuse_live_panes(&paths.db)?;
+    if let Some(old) = &layout.old_home {
+        refuse_live_panes(&old.join("deck.db"))?;
+    }
     stop(&paths)?;
     remove_voice_files();
     if let Some(old) = &layout.old_home {
@@ -124,17 +127,23 @@ fn remove_voice_files() {
     }
 }
 
-/// Panes whose program still runs in the deck's tmux server.
-fn refuse_live_panes() -> Result<(), String> {
-    let Ok(tmux) = Tmux::new(&tmux_socket()) else {
-        return Ok(());
-    };
-    // No tmux, or no server: no panes.
-    let sessions = tmux.list_sessions().unwrap_or_default();
-    let live = sessions
-        .iter()
-        .filter(|s| s.pane().is_some() && s.panes.iter().any(|p| !p.dead))
-        .count();
+/// Check every server that could still hold a pane in this home.
+fn refuse_live_panes(db: &Path) -> Result<(), String> {
+    let socket = tmux_socket();
+    let mut servers = std::collections::BTreeSet::from([None]);
+    if cfg!(target_os = "macos") && db.is_file() {
+        let boots = crate::store::pane_generations(db).map_err(|e| e.to_string())?;
+        servers.extend(boots.into_iter().map(Some));
+    }
+    let mut live = 0;
+    for generation in servers {
+        let tmux = Tmux::for_generation(&socket, generation).map_err(|e| e.to_string())?;
+        let sessions = tmux.list_sessions().unwrap_or_default();
+        live += sessions
+            .iter()
+            .filter(|s| s.pane().is_some() && s.panes.iter().any(|p| !p.dead))
+            .count();
+    }
     if live > 0 {
         return Err(format!(
             "{live} pane(s) still run in tmux; close them in the window first"

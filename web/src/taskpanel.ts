@@ -936,7 +936,7 @@ export class TaskPanel {
           text: 'Prepare workspace',
           title: why,
           attrs: { type: 'button', disabled: !project || repoEdited || off },
-          on: { click: () => project && void this.startPrep(task, project) },
+          on: { click: () => project && void this.startPrep(task) },
         }),
         clear,
       );
@@ -1112,7 +1112,7 @@ export class TaskPanel {
     );
   }
 
-  private async startPrep(task: TaskInfo, project: ProjectInfo): Promise<void> {
+  private async startPrep(task: TaskInfo): Promise<void> {
     const repo = task.repo;
     if (!repo) return;
     const base: Prep = {
@@ -1131,17 +1131,14 @@ export class TaskPanel {
     let next: Prep;
     try {
       const status = parseRepoStatus(await invoke('repo_status', { path: repo }));
-      // Uncommitted changes stay in the checkout and sync with it; only a folder another workspace or agent uses gets a new worktree by default.
-      const inUse =
-        [...this.host.store.workspaces.values()].some((w) => w.laptop_folder === repo && w.project === project.id) ||
-        this.host.store.list().some((pane) => pane.cwd === repo);
+      const inUse = this.host.store.checkoutInUse(repo, this.host.remote);
       next = {
         ...base,
         status,
         place: inUse ? 'new_worktree' : 'current',
         from: status.branch ?? 'HEAD',
         folder: status.worktrees.find((w) => w.path !== repo)?.path ?? '',
-        note: inUse ? 'The checkout already has a workspace or an agent, so a new worktree is picked.' : '',
+        note: inUse ? 'The checkout is in use, so a new worktree is selected.' : '',
       };
     } catch (e) {
       next = { ...base, note: `Could not read git status: ${cleanLine(errorText(e), 300)}` };

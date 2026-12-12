@@ -104,8 +104,8 @@ fn start_serve(paths: &Paths) -> Result<(), String> {
 pub fn pane_attach(pane: &str) -> Result<(), String> {
     let pane = PaneId::try_from(pane).map_err(|e| e.to_string())?;
     let paths = Paths::from_env()?;
-    let target = deck_pane(&paths.client_sock(), &pane)?;
-    let tmux = Tmux::new(&tmux_socket()).map_err(|e| e.to_string())?;
+    let (generation, target) = deck_pane(&paths.client_sock(), &pane)?;
+    let tmux = Tmux::for_generation(&tmux_socket(), generation).map_err(|e| e.to_string())?;
     let argv = tmux.attach_argv(target);
     let err = Command::new(&argv[0])
         .args(&argv[1..])
@@ -118,15 +118,16 @@ pub fn pane_attach(pane: &str) -> Result<(), String> {
 /// Mark the pane seen (best effort), and ask deckd which tmux pane it
 /// started for it. Only deckd knows: a pane another program moved into the
 /// session, or the session's current window, must not take its place.
-fn deck_pane(sock: &Path, pane: &PaneId) -> Result<TmuxPane, String> {
+fn deck_pane(sock: &Path, pane: &PaneId) -> Result<(Option<u64>, TmuxPane), String> {
     let mut c = Conn::open(sock, ClientKind::Cli, Instant::now() + TARGET_WAIT)
         .map_err(|e| format!("cannot ask deckd for the terminal of {pane}: {e}"))?;
     let _ = c.call(Request::PaneSeen { pane: pane.clone() });
     let target = c.call(Request::PaneTmux { pane: pane.clone() })?;
-    target
-        .as_str()
-        .and_then(TmuxPane::parse)
-        .ok_or_else(|| format!("deckd did not name the tmux pane of {pane}"))
+    let (generation, id): (Option<u64>, String) = serde_json::from_value(target)
+        .map_err(|_| format!("deckd did not name the terminal of {pane}"))?;
+    let target = TmuxPane::parse(&id)
+        .ok_or_else(|| format!("deckd did not name the tmux pane of {pane}"))?;
+    Ok((generation, target))
 }
 
 /// End the deck serve of this deck home: SIGTERM to the process that holds

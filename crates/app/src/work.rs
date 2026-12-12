@@ -191,9 +191,7 @@ pub fn pause_where(
 pub struct Ctx {
     pub link: Arc<Link>,
     pub at: Where,
-    /// Mutagen from the login PATH with the deck's ssh wrapper, in either
-    /// mode (local mode pauses the sessions remote mode made), or why there
-    /// is none.
+    /// The VPS sync tool, or why it is unavailable. Local commands do not set it up.
     pub mutagen: Result<Mutagen, String>,
     /// The laptop's own record of project and workspace folders.
     pub places: Places,
@@ -221,10 +219,14 @@ impl Ctx {
                 })
             }
         };
+        let mutagen = match &at {
+            Where::Local => Err("Local workspaces do not sync".into()),
+            Where::Remote(_) => find_mutagen(home),
+        };
         Ok(Ctx {
             link: Arc::clone(link),
             at,
-            mutagen: find_mutagen(home),
+            mutagen,
             places: Places::new(place_dir(home, &config)),
             sync_rules: config.sync,
             events: Arc::clone(events),
@@ -399,20 +401,6 @@ pub fn ssh_wrapper(dir: &Path, deck: &Path) -> Result<(), String> {
         std::os::unix::fs::symlink(deck, &link).map_err(fail)?;
     }
     Ok(())
-}
-
-/// What `mutagen version` says, else the program's path.
-pub fn mutagen_version(m: &Mutagen) -> String {
-    let out = Command::new(&m.binary)
-        .arg("version")
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output();
-    out.ok()
-        .filter(|o| o.status.success())
-        .map(|o| fit(String::from_utf8_lossy(&o.stdout).trim(), 40))
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| m.binary.display().to_string())
 }
 
 /// The Mutagen data folders whose daemon this run of the app has started.

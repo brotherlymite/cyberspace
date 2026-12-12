@@ -1,7 +1,7 @@
 //! Tasks, steps and pipelines in deckd (SPEC 14, 15.2 to 15.5): the task
 //! commands, step starts and ends, stops, and the queue commands.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -261,19 +261,22 @@ impl State {
 
     /// After a restart: a step that ran when deckd stopped, and whose pane
     /// is gone now, becomes Interrupted. No blind retries (SPEC 11.5).
-    pub(super) fn recover(&mut self, live: &BTreeSet<&str>, log: &Log) {
-        let cut: Vec<(TaskId, usize)> =
-            self.tasks
-                .values()
-                .filter_map(|r| {
-                    let idx = rules::running_step(&r.info.steps)?;
-                    let gone =
-                        r.info.steps[idx].state.pane.as_ref().is_none_or(|p| {
-                            !self.panes.contains_key(p) || !live.contains(p.as_str())
-                        });
-                    gone.then(|| (r.info.id.clone(), idx))
-                })
-                .collect();
+    pub(super) fn recover(&mut self, live: &BTreeMap<Option<u64>, BTreeSet<String>>, log: &Log) {
+        let cut: Vec<(TaskId, usize)> = self
+            .tasks
+            .values()
+            .filter_map(|r| {
+                let idx = rules::running_step(&r.info.steps)?;
+                let gone = r.info.steps[idx].state.pane.as_ref().is_none_or(|p| {
+                    !self
+                        .panes
+                        .get(p)
+                        .and_then(|pane| live.get(&pane.row.tmux_boot))
+                        .is_some_and(|names| names.contains(p.as_str()))
+                });
+                gone.then(|| (r.info.id.clone(), idx))
+            })
+            .collect();
         for (id, idx) in cut {
             let reason = format!(
                 "step {} was cut off: its pane was gone when deckd started",
@@ -1049,25 +1052,24 @@ impl Deckd {
             let end = Instant::now() + READY_WAIT;
             let first = lamps::first_lamp(PaneKind::Agent);
             let mut last: Option<String> = None;
-            let mut target = None;
+            let Ok((server, tp)) = me.tmux_pane(&pane) else {
+                me.log
+                    .line(format!("paste into {pane}: its terminal is not ready"));
+                return;
+            };
             while Instant::now() < end {
                 thread::sleep(Duration::from_millis(150));
                 let lamp = me
                     .lock()
                     .panes
                     .get(&pane)
-                    .map(|l| (l.row.ended, l.row.info.lamp, l.tmux_pane));
-                let tp = match lamp {
-                    None | Some((true, _, _)) => return,
-                    Some((false, lamp, tp)) if lamp != first => {
-                        target = tp;
-                        break;
-                    }
-                    Some((_, _, tp)) => tp,
-                };
-                target = tp;
-                let Some(tp) = tp else { continue };
-                let Ok(screen) = me.tmux.capture(tp, READY_LINES, false) else {
+                    .filter(|l| !l.row.ended && l.tmux_pane == Some(tp))
+                    .map(|l| l.row.info.lamp);
+                let Some(lamp) = lamp else { return };
+                if lamp != first {
+                    break;
+                }
+                let Ok(screen) = server.capture(tp, READY_LINES, false) else {
                     continue;
                 };
                 if !screen.trim().is_empty() && last.as_deref() == Some(screen.as_str()) {
@@ -1075,12 +1077,7 @@ impl Deckd {
                 }
                 last = Some(screen);
             }
-            let Some(tp) = target else {
-                me.log
-                    .line(format!("paste into {pane}: its terminal is not ready"));
-                return;
-            };
-            if let Err(e) = me.tmux.paste(tp, &text, false) {
+            if let Err(e) = server.paste(tp, &text, false) {
                 me.log.line(format!("paste into {pane}: {e}"));
             }
         });

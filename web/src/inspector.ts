@@ -62,9 +62,10 @@ export class Inspector {
       this.note = '';
       this.error = '';
     }
-    const report = ws ? this.host.store.syncFor(ws) : null;
-    const old = ws ? (this.host.store.oldSync.get(ws.id) ?? 0) : 0;
-    const alert = ws ? this.host.alert(ws.id) : undefined;
+    const synced = this.host.remote ? ws : null;
+    const report = synced ? this.host.store.syncFor(synced) : null;
+    const old = synced ? (this.host.store.oldSync.get(synced.id) ?? 0) : 0;
+    const alert = synced ? this.host.alert(synced.id) : undefined;
     const project = ws ? this.host.store.projects.get(ws.project) : undefined;
     const local = ws ? this.host.store.localFolder.get(ws.id) : undefined;
     const sig = JSON.stringify([pane, ws, report, old, local, alert, project?.name, this.host.linked, this.host.hostName, this.busy, this.error, this.note]);
@@ -171,7 +172,7 @@ export class Inspector {
         ),
       );
     }
-    if (remote || report) {
+    if (remote) {
       out.push(h('div', { class: 'micro inspector-section', text: 'Sync' }));
       if (!report) out.push(h('p', { class: 'inspector-empty', text: 'No sync report yet.' }));
       else {
@@ -205,7 +206,8 @@ export class Inspector {
       }
     }
     if (old > 0) actions.push(this.button('Remove old sync', 'remove-old', 'End the sync made for another host or other folders, with no last sync', () => void this.removeOld(ws), off));
-    actions.push(this.button('Remove workspace', 'remove', 'Stop the sync, delete the host workdir, remove a clean worktree', () => void this.remove(ws), off, 'btn btn-danger'));
+    const removeHint = this.host.remote ? 'Stop sync, delete the host workdir and remove a clean worktree' : 'Remove the workspace and any clean linked worktree';
+    actions.push(this.button('Remove workspace', 'remove', removeHint, () => void this.remove(ws), off, 'btn btn-danger'));
     const out: HTMLElement[] = [
       h('div', { class: 'micro inspector-section', text: 'Workspace actions' }),
       h('div', { class: 'inspector-actions' }, actions),
@@ -284,8 +286,8 @@ export class Inspector {
   }
 
   private async remove(ws: WorkspaceInfo): Promise<void> {
-    const host = this.host.remote ? ' and the host workdir is deleted' : '';
-    const question = `Remove workspace ${ws.id}? A last sync and a snapshot run, the sync stops${host}. The laptop worktree goes only when it is clean; the current checkout always stays.`;
+    const host = this.host.remote ? ' The last sync runs, then sync stops and the host workdir is deleted.' : '';
+    const question = `Remove workspace ${ws.id}?${host} The laptop takes a snapshot and removes a linked worktree only if it is clean. The current checkout always stays.`;
     if (!(await ask(question, 'Remove workspace', true))) return;
     await this.run('remove', `remove ${ws.id}`, async () => {
       const r = parseWorkspaceRemoval(await invoke('workspace_remove', { workspace: ws.id }));

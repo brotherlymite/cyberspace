@@ -2,7 +2,8 @@
 // filters, the Schedules tab with the usage panel, and the task panel.
 
 import { ask } from './confirm.ts';
-import { deckCall, errorText, invoke } from './bridge.ts';
+import { deckCall, errorText } from './bridge.ts';
+import { folderNotice, scanRepos } from './repos.ts';
 import type { Activity } from './dock.ts';
 import { byId, fill, h, lampEl } from './dom.ts';
 import { LAMPS, type Store } from './store.ts';
@@ -37,12 +38,10 @@ import {
   type TaskStatus,
 } from './types.ts';
 import { UsagePanel } from './usage.ts';
-import { parseHarnessList, parseQueue, parseRepoList, parseTaskInfo } from './wire.ts';
+import { parseHarnessList, parseQueue, parseTaskInfo } from './wire.ts';
 
 /** How far the pointer moves before a press on a card becomes a drag. */
 const DRAG_START = 5;
-/** The repo list loads at most once in this time, like the launcher's. */
-const SCAN_EVERY_MS = 5000;
 
 type Tab = 'board' | 'schedules';
 
@@ -93,8 +92,6 @@ export class TasksScreen {
   private readonly filter: BoardFilter = { text: '', label: '', repo: '', cancelled: false };
   private harnessList: HarnessInfo[] = [];
   private harnessLoad: Promise<void> | null = null;
-  private repoList: RepoInfo[] = [];
-  private scannedAt = 0;
   private boardSig = '';
   private queueSig = '';
   private filterSig = '';
@@ -271,15 +268,14 @@ export class TasksScreen {
   }
 
   private async repos(): Promise<RepoInfo[]> {
-    if (Date.now() - this.scannedAt < SCAN_EVERY_MS) return this.repoList;
-    this.scannedAt = Date.now();
     try {
-      this.repoList = parseRepoList(await invoke('repos_scan'));
+      const scan = await scanRepos();
+      if (scan.unavailable.length) this.note(folderNotice(scan.unavailable));
+      return scan.repos;
     } catch (e) {
-      this.scannedAt = 0;
       this.note(`Could not list repos: ${cleanLine(errorText(e), 300)}`);
+      return [];
     }
-    return this.repoList;
   }
 
   private scheduleMade(s: ScheduleInfo): void {

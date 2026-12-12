@@ -8,6 +8,7 @@ import { deckCall, errorText, invoke } from './bridge.ts';
 import type { Activity } from './dock.ts';
 import { byId, fill, h } from './dom.ts';
 import { fuzzyFilter } from './fuzzy.ts';
+import { folderNotice, scanRepos, type FolderChange } from './repos.ts';
 import { fold, tip } from './ui.ts';
 import type { Store } from './store.ts';
 import { baseName, cleanLine, isSlug, MAX_SLUG, slugify, tildify } from './text.ts';
@@ -29,7 +30,6 @@ import {
   parsePaneInfo,
   parsePermission,
   parseProjectInfo,
-  parseRepoList,
   parseRepoStatus,
   parseWorkspaceInfo,
 } from './wire.ts';
@@ -42,8 +42,6 @@ export function shellRequest(shell: { title: string; cwd: string; workspace?: st
   return { cmd: 'pane_open', args: { kind: 'shell', title, cwd, argv: SHELL_ARGV, env: {}, ...opt('workspace', workspace) } };
 }
 
-/** The repo list loads at most once in this time (SPEC 10.1). */
-const SCAN_EVERY_MS = 5000;
 const MAX_LIST = 60;
 const SHELL = 'shell';
 /** The harness the launcher picks when it is installed. */
@@ -65,7 +63,7 @@ export interface LauncherHost {
   /** True in remote mode: panes run on the host. */
   readonly remote: boolean;
   readonly store: Store;
-  panes(): PaneInfo[];
+  changeRepoFolders(action: FolderChange): Promise<boolean>;
   started(pane: PaneInfo): void;
   /** Show the preflight of a repo; resolves to the project once you add it. */
   addProject(repo: string): Promise<ProjectInfo | null>;
@@ -78,6 +76,7 @@ export class Launcher {
   private readonly query = byId('repo-q', HTMLInputElement);
   private readonly list = byId('repo-list', HTMLUListElement);
   private readonly repoNote = byId('repo-note');
+  private readonly pick = byId('repo-pick', HTMLButtonElement);
   private readonly projBox = byId('proj-box');
   private readonly steps = byId('launch-steps');
   private readonly placeCurrent = byId('place-current');
@@ -104,7 +103,6 @@ export class Launcher {
   private readonly start = byId('launcher-start', HTMLButtonElement);
 
   private repos: RepoInfo[] = [];
-  private scannedAt = 0;
   private shown: Entry[] = [];
   /** The path of the picked entry; entries are made again on each draw. */
   private selected: string | null = null;
@@ -125,6 +123,7 @@ export class Launcher {
 
   constructor(host: LauncherHost) {
     this.host = host;
+    this.pick.addEventListener('click', () => void this.pickFolders());
     this.query.addEventListener('input', () => this.filter());
     this.query.addEventListener('keydown', (e) => this.onQueryKey(e));
     for (const r of this.placeRadios()) {
@@ -162,12 +161,14 @@ export class Launcher {
 
   open(): void {
     if (this.dialog.open || !this.host.linked) return;
+    byId('launcher-title').textContent = this.host.remote ? 'Start an agent on the VPS' : 'Start a local agent';
     this.error.textContent = '';
     this.query.value = '';
     this.titleEdited = false;
     this.slugEdited = false;
     this.events = [];
     this.starting = null;
+    this.selected = null;
     this.drawStages();
     this.dialog.showModal();
     this.query.focus();
@@ -206,15 +207,36 @@ export class Launcher {
     for (const r of this.placeRadios()) r.checked = r.value === kind;
   }
 
+  /** Never put results from an old folder list back after a change. */
+  foldersChanged(): void {
+    this.repos = [];
+    if (this.dialog.open) {
+      this.query.value = '';
+      this.filter();
+      void this.loadRepos();
+    }
+  }
+
+  private async pickFolders(): Promise<void> {
+    if (this.busy) return;
+    this.pick.disabled = true;
+    try {
+      await this.host.changeRepoFolders({ kind: 'pick' });
+    } catch (e) {
+      this.repoNote.textContent = `Could not add the folders: ${cleanLine(errorText(e), 300)}`;
+    } finally {
+      this.pick.disabled = false;
+    }
+  }
+
   private async loadRepos(): Promise<void> {
-    if (Date.now() - this.scannedAt < SCAN_EVERY_MS) return;
-    this.scannedAt = Date.now();
     this.repoNote.textContent = 'Looking for repos…';
     try {
-      this.repos = parseRepoList(await invoke('repos_scan'));
-      this.repoNote.textContent = this.repos.length || this.host.store.projects.size ? '' : 'No repos found in the scan folders.';
+      const scan = await scanRepos();
+      this.repos = scan.repos;
+      this.repoNote.textContent = folderNotice(scan.unavailable) ||
+        (this.repos.length || this.host.store.projects.size ? '' : 'No repos found. Choose a Git repo or a folder that holds your repos.');
     } catch (e) {
-      this.scannedAt = 0;
       this.repoNote.textContent = `Could not list repos: ${cleanLine(errorText(e), 300)}`;
     }
     this.filter();
@@ -393,9 +415,7 @@ export class Launcher {
       const status = parseRepoStatus(await invoke('repo_status', { path }));
       if (this.selected !== path) return;
       this.status = status;
-      // Uncommitted changes stay in the checkout and sync with it; only a folder another workspace or agent uses gets a new worktree by default.
-      const inUse =
-        [...this.host.store.workspaces.values()].some((w) => w.laptop_folder === path) || this.host.panes().some((p) => p.cwd === path);
+      const inUse = this.host.store.checkoutInUse(path, this.host.remote);
       if (!this.placeTouched) this.setPlace(inUse ? 'new_worktree' : 'current');
       if (!this.placeTouched && inUse) this.placeWhy = 'in use, so a new worktree';
     } catch (e) {

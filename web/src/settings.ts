@@ -24,6 +24,7 @@ import {
 } from './hostsetup.ts';
 import type { Cell } from './sizing.ts';
 import { ManagerPanel, TelegramPanel } from './managersettings.ts';
+import type { FolderChange } from './repos.ts';
 import { paneEnded, type Store } from './store.ts';
 import { relTime, shortWhen } from './taskdata.ts';
 import { LiveTerm, type AttachEnd, type TermSource } from './term.ts';
@@ -82,6 +83,8 @@ export interface SettingsHost {
   log(entry: Activity): void;
   /** The settings were saved: read the app info again. */
   saved(): Promise<void>;
+  /** Save only the chosen folders, without restarting the link. */
+  changeRepoFolders(action: FolderChange): Promise<boolean>;
   /** A pane opened from here: put it on the Workbench. */
   opened(pane: PaneInfo): void;
   /** Go to a pane on the Workbench. */
@@ -97,7 +100,7 @@ interface HostForm {
   deck: string;
 }
 
-type Busy = 'load' | 'test' | 'deck' | 'service' | 'save' | 'uninstall' | 'install' | 'delete' | 'backup' | 'restore' | null;
+type Busy = 'load' | 'folders' | 'test' | 'deck' | 'service' | 'save' | 'uninstall' | 'install' | 'delete' | 'backup' | 'restore' | null;
 
 /** What the terminal in Settings runs. */
 type Job =
@@ -157,6 +160,7 @@ export class SettingsScreen {
   private readonly advanced: HTMLElement;
   private readonly live = h('div', { class: 'set-live' });
   private readonly laptop = h('div', { class: 'set-laptop' });
+  private readonly folderBox = h('section', { class: 'set-sec' });
   private readonly steps = h('ol', { class: 'setup-steps' });
   private readonly stepsHead = h('h2', { class: 'set-title' });
   /** The setup checklist with its installs: remote mode only. */
@@ -247,6 +251,7 @@ export class SettingsScreen {
           this.laptop,
           this.foot,
         ),
+        this.folderBox,
         this.setupSec,
         this.maint,
       ),
@@ -355,6 +360,7 @@ export class SettingsScreen {
     this.sig = sig;
     this.drawLive();
     this.drawLaptop();
+    this.drawFolders();
     this.drawSteps();
     this.drawTermHead();
     this.drawMaint();
@@ -908,10 +914,38 @@ export class SettingsScreen {
     return h('div', { class: 'set-cmd' }, hint ? h('p', { class: 'set-hint', text: hint }) : null, h('div', { class: 'set-code' }, h('code', { text: line }), copyBtn));
   }
 
+  private async changeFolders(action: FolderChange): Promise<void> {
+    await this.act('folders', 'update repo folders', async () => {
+      await this.host.changeRepoFolders(action);
+    });
+  }
+
+  private drawFolders(): void {
+    const folders = this.host.info?.repo_folders ?? [];
+    const off = this.busy !== null;
+    fill(
+      this.folderBox,
+      h('h2', { class: 'set-title', text: 'Repo folders' }),
+      h('p', {
+        class: 'set-hint',
+        text: folders.length
+          ? 'Only these folders are searched. Removing a folder keeps its files and any projects you added.'
+          : 'Choose a Git repo or a folder of repos to search. Nothing is searched until you choose.',
+      }),
+      folders.map((path) => h('div', { class: 'set-row' },
+        h('code', { class: 'set-repo-path', text: tildify(path, this.host.info?.home), title: path }),
+        btn('Remove', `Stop searching ${path}`, () => void this.changeFolders({ kind: 'remove', path }), off),
+      )),
+      h('div', { class: 'set-row' },
+        btn(folders.length ? 'Add folders…' : 'Choose folders…', 'Choose one or more folders on this laptop', () => void this.changeFolders({ kind: 'pick' }), off),
+      ),
+    );
+  }
+
   /** Mutagen on this laptop: one warning line when remote mode needs it and it is missing. */
   private drawLaptop(): void {
     const info = this.host.info;
-    const missing = this.mode() === 'remote' && info?.mutagen === null;
+    const missing = this.mode() === 'remote' && info?.mutagen_installed === false;
     fill(
       this.laptop,
       missing

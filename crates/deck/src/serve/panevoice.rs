@@ -680,7 +680,7 @@ impl Deckd {
     fn check_link(&self, pane: &PaneId, pin: &Pin) -> Result<Checked, Refusal> {
         let other = |why: String| Refusal::Other(why);
         let pid = pin.pid;
-        let (kind, root) = {
+        let (kind, root, server) = {
             let st = self.lock();
             let live = st
                 .panes
@@ -699,10 +699,9 @@ impl Deckd {
                     "deckd did not start (or did not record) the program in {pane}"
                 ))
             })?;
-            (live.row.info.kind, root)
+            (live.row.info.kind, root, Arc::clone(&live.server))
         };
-        let session = self
-            .tmux
+        let session = server
             .session(pane)
             .map_err(|e| other(e.to_string()))?
             .ok_or_else(|| other(format!("{pane} has no tmux session")))?;

@@ -14,18 +14,6 @@ use serde::Serialize;
 use crate::repo::symbolic_head;
 use crate::run::{GitCmd, first_line};
 
-/// Folders under the home folder that often hold repos, in this order.
-const ROOT_NAMES: [&str; 8] = [
-    "code",
-    "src",
-    "dev",
-    "projects",
-    "Projects",
-    "Developer",
-    "Desktop",
-    "Documents",
-];
-
 /// Folders the walk never enters, besides hidden ones.
 const SKIPPED: [&str; 3] = ["node_modules", "target", "vendor"];
 
@@ -51,26 +39,6 @@ pub struct RepoInfo {
     pub origin: Option<String>,
     /// When `HEAD` last changed, in Unix seconds.
     pub modified: i64,
-}
-
-/// The scan roots that exist under `home`: `~/code`, `~/src`, `~/dev`,
-/// `~/projects`, `~/Projects`, `~/Developer`, `~/Desktop`, `~/Documents`.
-/// Names match the folder exactly, so a case-insensitive disk gives each
-/// folder once, with its real name. Two names for one folder count once.
-pub fn default_roots(home: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(home) else {
-        return Vec::new();
-    };
-    let present: HashSet<_> = entries.flatten().map(|e| e.file_name()).collect();
-    let mut seen = HashSet::new();
-    ROOT_NAMES
-        .iter()
-        .filter(|name| present.contains(OsStr::new(name)))
-        .map(|name| home.join(name))
-        .filter(|path| {
-            fs::metadata(path).is_ok_and(|m| m.is_dir() && seen.insert((m.dev(), m.ino())))
-        })
-        .collect()
 }
 
 /// Finds repos under `roots`, most recent first.

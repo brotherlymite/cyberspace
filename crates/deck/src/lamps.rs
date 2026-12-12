@@ -123,6 +123,7 @@ mod tests {
 
     fn agent() -> PaneRow {
         PaneRow {
+            tmux_boot: None,
             info: PaneInfo {
                 id: PaneId::new(1),
                 kind: PaneKind::Agent,

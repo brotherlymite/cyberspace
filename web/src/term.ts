@@ -255,6 +255,7 @@ export class LiveTerm {
 
   /** Size the grid for the new box now; tmux hears the size once it holds. */
   private relayout(): void {
+    if (!this.host.clientWidth || !this.host.clientHeight) return;
     this.layout();
     if (this.id === null) return;
     window.clearTimeout(this.sizeTimer);

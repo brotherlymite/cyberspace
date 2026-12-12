@@ -590,7 +590,7 @@ pub enum Request {
     },
     /// The tmux pane (`%12`) the deck started for `pane`, as deckd recorded
     /// it: `deck pane-attach` attaches to it, never to the session's current
-    /// window. Answer: the id as a string.
+    /// window. Answer: the optional server generation and the pane id.
     PaneTmux { pane: PaneId },
     /// The commands below come only from a pane's voice extension, on its
     /// own connection, and act on that pane only.

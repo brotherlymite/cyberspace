@@ -14,7 +14,9 @@ use deck_proto::{
     ProjectId, ProjectStage, Request, Snapshot, TaskId, TaskPatch, TaskWorkspace, WorkspaceDraft,
     WorkspaceId, WorkspaceInfo,
 };
-use deck_sync::{Act, Ensured, Pick, Policy, SessionStatus, Side, SyncEngine, ensure, ids};
+use deck_sync::{
+    Act, Ensured, Mutagen, Pick, Policy, SessionStatus, Side, SyncEngine, ensure, ids,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -22,7 +24,7 @@ use crate::check;
 use crate::places::{WsPlace, check_folder};
 use crate::repos::BRANCH_PREFIX;
 use crate::work::{
-    Ctx, MAX_MESSAGE, Remote, fit, path_text, session_key, session_spec, start_daemon, walk,
+    Ctx, MAX_MESSAGE, fit, path_text, session_key, session_spec, start_daemon, walk,
 };
 
 /// Where the laptop folder of a new workspace comes from (SPEC 10.4).
@@ -93,7 +95,7 @@ impl Progress<'_> {
 }
 
 /// Run the stages of SPEC 10.3 up to a ready workspace: `laptop`,
-/// `workdir`, `sync` (remote mode), `ready`. A workspace that already uses
+/// `workdir` and `sync` (VPS only), `ready`. A workspace that already uses
 /// the laptop folder is taken up again. A workspace this start made is
 /// removed when it fails before its first sync ends.
 pub fn start(
@@ -158,6 +160,17 @@ fn stages(
     place: &Place,
     task: Option<&TaskId>,
 ) -> Result<WorkspaceInfo, String> {
+    // Refuse incomplete VPS setup before creating even a laptop worktree.
+    let target = if let Some(remote) = ctx.remote() {
+        let host = remote.sync_host.as_deref().map_err(Clone::clone)?;
+        let mutagen = ctx.mutagen()?;
+        if !ctx.call::<deck_proto::HostInfo>(Request::HostInfo)?.remote {
+            return Err("Finish VPS setup in Settings before starting a workspace".into());
+        }
+        Some((mutagen, host))
+    } else {
+        None
+    };
     let project = crate::projects::find(ctx, progress.project)?;
     if project.stage != ProjectStage::Ready {
         return Err(format!(
@@ -184,17 +197,18 @@ fn stages(
     let ws = match known {
         Some(ws) => {
             progress.workspace = Some(ws.id.clone());
-            progress.say("workdir", &format!("{} already has its workdir", ws.id));
+            if target.is_some() {
+                progress.say("workdir", &format!("{} already has its workdir", ws.id));
+            }
             ws
         }
         None => {
-            progress.say(
-                "workdir",
-                match ctx.remote() {
-                    Some(_) => "copying the project seed into a new host workdir",
-                    None => "making the workspace",
-                },
-            );
+            if target.is_some() {
+                progress.say(
+                    "workdir",
+                    "copying the project seed into a new host workdir",
+                );
+            }
             let ws: WorkspaceInfo = ctx.call_long(Request::WorkspaceCreate(WorkspaceDraft {
                 project: project.id.clone(),
                 laptop_folder: folder_text.clone(),
@@ -203,16 +217,18 @@ fn stages(
             }))?;
             progress.workspace = Some(ws.id.clone());
             progress.made = Some(ws.clone());
-            if ws.project != project.id || Path::new(&ws.laptop_folder) != laptop.folder {
-                return Err(format!(
-                    "deckd answered with workspace {} for another project or folder than the one \
-                     the laptop sent; it does not sync",
-                    ws.id
-                ));
-            }
             ws
         }
     };
+    if ws.project != project.id
+        || Path::new(&ws.laptop_folder) != laptop.folder
+        || (target.is_none() && Path::new(&ws.host_folder) != laptop.folder)
+    {
+        return Err(format!(
+            "workspace {} is for another project or folder",
+            ws.id
+        ));
+    }
     // The monitor and sync actions leave the workspace alone meanwhile.
     let _ws_run = ctx
         .shared
@@ -237,9 +253,9 @@ fn stages(
     };
     ctx.places.save_workspace(&ws.id, &recorded)?;
 
-    if let Some(remote) = ctx.remote() {
+    if let Some((mutagen, host)) = target {
         progress.say("sync", "the first sync, laptop first");
-        sync(ctx, remote, &ws.id, &recorded, &repo)?;
+        sync(ctx, mutagen, host, &ws.id, &recorded, &repo)?;
     }
 
     // From here a failure keeps the workspace: its files are in place, and
@@ -261,12 +277,26 @@ fn stages(
         })?;
     }
 
-    // The record as deckd has it now, with its task and sync report.
-    let ws = ctx
-        .call::<Vec<WorkspaceInfo>>(Request::WorkspaceList)?
-        .into_iter()
-        .find(|w| w.id == ws.id)
-        .unwrap_or(ws);
+    // Only a task link or a sync can have changed the record during this start.
+    let ws = if task.is_some() || target.is_some() {
+        let updated = ctx
+            .call::<Vec<WorkspaceInfo>>(Request::WorkspaceList)?
+            .into_iter()
+            .find(|w| w.id == ws.id)
+            .ok_or_else(|| format!("workspace {} was removed during startup", ws.id))?;
+        if updated.host_folder != ws.host_folder
+            || updated.project != ws.project
+            || updated.laptop_folder != ws.laptop_folder
+        {
+            return Err(format!(
+                "workspace {} changed folders during startup",
+                ws.id
+            ));
+        }
+        updated
+    } else {
+        ws
+    };
     progress.say("ready", "");
     Ok(ws)
 }
@@ -407,16 +437,15 @@ fn copy_if_changed(src: &Path, dest: &Path) -> std::io::Result<()> {
 /// for another host stays paused and is never flushed.
 fn sync(
     ctx: &Ctx,
-    remote: &Remote,
+    mutagen: &Mutagen,
+    host: &str,
     id: &WorkspaceId,
     place: &WsPlace,
     repo: &Path,
 ) -> Result<(), String> {
-    let mutagen = ctx.mutagen()?;
-    let host = remote.sync_host.clone()?;
     start_daemon(mutagen)?;
     let policy = ctx.policy(repo, &place.laptop)?;
-    let spec = session_spec(id, place, &host, &policy);
+    let spec = session_spec(id, place, host, &policy);
     let ensured = ensure(mutagen, &spec, Side::Alpha).map_err(|e| e.to_string())?;
     if let Ensured::Paused { .. } = ensured {
         return Err(format!(

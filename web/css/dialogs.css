@@ -97,6 +97,13 @@ select.input {
   border-bottom: 1px solid #1f2226;
 }
 
+.repo-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+
 .repo-list {
   height: 168px;
   margin: 0;

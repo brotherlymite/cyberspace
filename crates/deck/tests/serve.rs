@@ -140,14 +140,18 @@ impl Deck {
             .env("TEST_LOGIN_PATH", self.dir.path().join("login-bin"))
             .env("PATH", path)
             .env_remove("DECK_PANE")
+            .env_remove("DECK_LOCAL_APP")
             .env_remove("DECK_SOCK")
             .env_remove("TMUX");
         c
     }
 
     fn serve(&mut self) {
-        let child = self
-            .command(&["serve"])
+        self.start_server(self.command(&["serve"]));
+    }
+
+    fn start_server(&mut self, mut command: Command) {
+        let child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -557,6 +561,86 @@ fn exits_set_ended_or_error() {
         })
         .is_ok()
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_agents_read_the_project_without_reusing_an_older_apps_server() {
+    let mut deck = Deck::start();
+    let old = deck
+        .client(ClientKind::Window)
+        .open(
+            PaneKind::Shell,
+            &deck.work("old"),
+            &["sh", "-c", "echo original; cat"],
+        )
+        .unwrap();
+    deck.stop();
+    deck.harness(
+        "readcwd",
+        "[run]\ninteractive = [\"readcwd\"]\n",
+        &[],
+        "[ \"$1\" = --version ] && exit 0\nls . >/dev/null && echo \"read:$(pwd -P)\"; cat\n",
+    );
+    let start_app = |deck: &mut Deck| {
+        let mut cmd = deck.command(&["serve"]);
+        cmd.env("DECK_LOCAL_APP", "1");
+        deck.start_server(cmd);
+        deck.client(ClientKind::Window)
+    };
+    let mut w = start_app(&mut deck);
+    let cwd = deck.work("agent folder");
+    let agent: PaneInfo = serde_json::from_value(
+        w.call(Request::AgentOpen(deck_proto::AgentOpen {
+            harness: "readcwd".into(),
+            title: "read folder".into(),
+            cwd: cwd.clone(),
+            model: None,
+            effort: None,
+            permission: None,
+            workspace: None,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    w.wait_screen(&agent.id, &format!("read:{cwd}"));
+    let target = |id: &PaneId| deck_proto::Request::PaneTmux { pane: id.clone() };
+    let mut cli = deck.client(ClientKind::Cli);
+    let a = cli.call(target(&old.id)).unwrap();
+    let b = cli.call(target(&agent.id)).unwrap();
+    assert!(a[0].is_null());
+    assert_eq!(b[0], w.call(Request::Ping).unwrap()["boot"]);
+    assert_eq!(a[1], b[1], "two first panes share a number, not a server");
+    drop(cli);
+    drop(w);
+    deck.stop();
+
+    let mut w = start_app(&mut deck);
+    assert_eq!(
+        deck.client(ClientKind::Cli)
+            .call(target(&agent.id))
+            .unwrap(),
+        b
+    );
+    w.call(Request::PanePaste {
+        pane: agent.id.clone(),
+        text: "agent only".into(),
+        enter: true,
+    })
+    .unwrap();
+    w.wait_screen(&agent.id, "agent only");
+    assert!(!w.wait_screen(&old.id, "original").contains("agent only"));
+    w.call(Request::PaneClose { pane: old.id }).unwrap();
+    let out = deck
+        .command(&["uninstall", "--yes"])
+        .env("DECK_ROOT", deck.work_root())
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("still run"),
+        "{out:?}"
+    );
+    w.call(Request::PaneClose { pane: agent.id }).unwrap();
 }
 
 #[test]
@@ -2723,7 +2807,7 @@ fn a_window_another_program_adds_to_a_pane_takes_no_keys_or_screen() {
 fn recorded_pane(deck: &Deck, pane: &PaneId) -> String {
     let mut cli = deck.client(ClientKind::Cli);
     let v = cli.call(Request::PaneTmux { pane: pane.clone() }).unwrap();
-    let id = v.as_str().unwrap().to_owned();
+    let id = v[1].as_str().unwrap().to_owned();
     assert!(id.starts_with('%'), "{id}");
     id
 }

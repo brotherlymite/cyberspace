@@ -137,6 +137,64 @@ fn argv_env_and_folder_arrive_exactly() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn new_and_resumed_panes_enter_the_project_after_the_server_folder_is_replaced() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let state = root.path().join("state");
+    let project = root.path().join("project #{session_name};");
+    std::fs::create_dir(&state).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let socket = format!("deck-test-{}-{n}", std::process::id());
+    let server = Server {
+        tmux: Tmux::new(&socket).unwrap(),
+    };
+    let started = Command::new(server.tmux.program())
+        .current_dir(&state)
+        .args([
+            "-L",
+            &socket,
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "--",
+            "/usr/bin/env",
+            "cat",
+        ])
+        .status()
+        .unwrap();
+    assert!(started.success());
+    std::fs::remove_dir(&state).unwrap();
+    std::fs::create_dir(&state).unwrap();
+
+    let id = PaneId::new(1);
+    let env = BTreeMap::new();
+    let cwd = project.to_str().unwrap();
+    let pane = server
+        .tmux
+        .new_session(&id, cwd, &["/bin/pwd".into(), "-P".into()], &env, 160, 24)
+        .unwrap();
+    let actual = project.canonicalize().unwrap();
+    wait_for("the actual project folder", || {
+        screen_has(&server, &id, actual.to_str().unwrap())
+    });
+    server
+        .tmux
+        .respawn(
+            pane.pane,
+            state.to_str().unwrap(),
+            &["/bin/pwd".into(), "-P".into()],
+            &env,
+        )
+        .unwrap();
+    let replacement = state.canonicalize().unwrap();
+    wait_for("the replacement folder", || {
+        screen_has(&server, &id, replacement.to_str().unwrap())
+    });
+}
+
 #[test]
 fn capture_keeps_the_last_lines() {
     let s = Server::start();

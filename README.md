@@ -91,7 +91,7 @@ There are three parts:
 |---|---|
 | **Link** | JSON lines over `ssh -T host deck attach` into deckd's Unix socket. A version handshake runs first, it reconnects on its own, and it replays any events you missed. |
 | **Terminals** | Each tile is `ssh -tt host deck pane-attach <pane>` in a PTY, drawn by xterm.js. tmux keeps screens and scrollback. |
-| **Agents** | Each agent runs in its own session of a private tmux server (`tmux -L cyberspace`), so it survives app, link and deckd restarts. |
+| **Agents** | Each agent has its own private tmux session and survives app, link and deckd restarts. |
 | **Lamps** | Built from the agent's own hooks (`deck state …`), rules that read its screen, and its exit code. |
 | **Manifests** | One TOML file per agent CLI: start, resume and headless commands, models and efforts, permission flags, hooks, screen rules, usage. |
 | **Store** | One SQLite file on the host. |

@@ -58,8 +58,6 @@ pub struct View {
     /// What the monitor remembers between looks. A look takes its entry
     /// out and puts it back, so no lock is held while it runs programs.
     watches: Mutex<HashMap<String, Watch>>,
-    /// Local mode paused every deck session since the last switch to it.
-    local_quiet: Mutex<bool>,
 }
 
 struct Watch {
@@ -146,17 +144,42 @@ pub enum Keep {
 
 /// Start the monitor thread. `ctx` makes a fresh context from the
 /// settings before each look, so a switch of mode or host is followed.
-pub fn start(ctx: impl Fn() -> Result<Ctx, String> + Send + 'static) -> std::io::Result<()> {
+pub fn start(
+    home: PathBuf,
+    ctx: impl Fn(&Path) -> Result<Ctx, String> + Send + 'static,
+) -> std::io::Result<()> {
     thread::Builder::new()
         .name("sync-monitor".into())
         .spawn(move || {
+            let mut local_quiet = false;
             for n in 0u64.. {
                 thread::sleep(TICK);
-                if let Ok(ctx) = ctx() {
-                    tick(&ctx, n);
+                let Ok(ctx) = ctx(&home) else { continue };
+                if let Some(remote) = ctx.remote() {
+                    local_quiet = false;
+                    tick(&ctx, remote, n);
+                } else if !local_quiet {
+                    ctx.shared.sync.clear();
+                    local_quiet = pause_previous_sessions(&home, &ctx.places).is_ok();
                 }
             }
         })?;
+    Ok(())
+}
+
+/// After leaving a VPS, pause its sessions even if the settings were edited
+/// outside the app. A fresh laptop has no Mutagen data and needs no daemon.
+fn pause_previous_sessions(home: &Path, places: &Places) -> Result<(), String> {
+    let data = std::env::var_os("MUTAGEN_DATA_DIRECTORY")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".mutagen"));
+    if matches!(data.try_exists(), Ok(false)) {
+        return Ok(());
+    }
+    if let Some(mutagen) = crate::pausing_mutagen(home)? {
+        pause_strays(&mutagen, places, None)?;
+    }
     Ok(())
 }
 
@@ -197,19 +220,10 @@ pub fn pause_strays(
 /// One look at every deck session and every workspace of the record.
 /// Workspaces that a start, a removal or a sync action holds are left for
 /// the next look.
-pub fn tick(ctx: &Ctx, n: u64) {
+pub fn tick(ctx: &Ctx, remote: &Remote, n: u64) {
     let Ok(mutagen) = ctx.mutagen() else {
         return;
     };
-    let Some(remote) = ctx.remote() else {
-        ctx.shared.sync.clear();
-        let quiet = *lock(&ctx.shared.sync.local_quiet);
-        if !quiet && pause_strays(mutagen, &ctx.places, None).is_ok() {
-            *lock(&ctx.shared.sync.local_quiet) = true;
-        }
-        return;
-    };
-    *lock(&ctx.shared.sync.local_quiet) = false;
     let host = remote.sync_host.as_ref().ok().map(String::as_str);
     let Ok(sessions) = pause_strays(mutagen, &ctx.places, host) else {
         return;
@@ -1172,7 +1186,7 @@ mod tests {
             Ok(mutagen.clone()),
             places,
         );
-        tick(&ctx, 0);
+        tick(&ctx, ctx.remote().unwrap(), 0);
         let paused = |ws: &WorkspaceId| mutagen.list(ws.as_str()).unwrap()[0].paused;
         assert!(paused(&ws2), "the stray session is paused");
         assert!(!paused(&ws1), "the record's session runs");

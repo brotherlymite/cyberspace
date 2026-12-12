@@ -69,6 +69,7 @@ import {
   type ProjectInfo,
   type ProviderId,
   type RepoInfo,
+  type RepoScan,
   type RepoStatus,
   type ScheduleId,
   type ScheduleInfo,
@@ -1094,7 +1095,8 @@ export function parseAppInfo(v: unknown): AppInfo {
     ...opt('host', optStr(f, 'host')),
     deck: str(f, 'deck'),
     home: str(f, 'home'),
-    mutagen: nullStr(f, 'mutagen'),
+    repo_folders: list(f, 'repo_folders', folderPath),
+    mutagen_installed: bool(f, 'mutagen_installed'),
   };
 }
 
@@ -1199,14 +1201,20 @@ function parseSecretFinding(v: unknown, at: string): SecretFinding {
 /** The answer of `project_preflight`. */
 export function parsePreflight(v: unknown): Preflight {
   const f = record(v, 'preflight');
-  const home = record(get(f, 'stays_home'), where(f, 'stays_home'));
   const existing = get(f, 'existing');
-  return {
+  const base = {
     repo: str(f, 'repo'),
     name: str(f, 'name'),
     default_branch: str(f, 'default_branch'),
     head_commit: str(f, 'head_commit'),
-    mode: oneOf(APP_MODES)(f, 'mode'),
+    existing: existing === undefined || existing === null ? null : parseProjectInfo(existing, where(f, 'existing')),
+  };
+  const mode = oneOf(APP_MODES)(f, 'mode');
+  if (mode === 'local') return { ...base, mode };
+  const home = record(get(f, 'stays_home'), where(f, 'stays_home'));
+  return {
+    ...base,
+    mode,
     files: uint(f, 'files', Number.MAX_SAFE_INTEGER),
     bytes: uint(f, 'bytes', Number.MAX_SAFE_INTEGER),
     ecosystems: strs(f, 'ecosystems'),
@@ -1217,7 +1225,6 @@ export function parsePreflight(v: unknown): Preflight {
     },
     secrets_found: orDefault(f, 'secrets_found', (g, key) => list(g, key, parseSecretFinding), []),
     laptop_code: strs(f, 'laptop_code'),
-    existing: existing === undefined || existing === null ? null : parseProjectInfo(existing, where(f, 'existing')),
   };
 }
 
@@ -1285,9 +1292,20 @@ function parseRepo(v: unknown, at: string): RepoInfo {
   };
 }
 
+function folderPath(v: unknown, at: string): string {
+  if (typeof v !== 'string' || !v.startsWith('/')) fail(at, 'an absolute folder path', v);
+  return v;
+}
+
+/** The native folder picker returns null if the user cancelled. */
+export function parseRepoFolders(v: unknown): string[] | null {
+  return v === null ? null : listOf(v, 'repo folders', folderPath);
+}
+
 /** The answer of `repos_scan`. */
-export function parseRepoList(v: unknown): RepoInfo[] {
-  return listOf(v, 'repos', parseRepo);
+export function parseRepoScan(v: unknown): RepoScan {
+  const f = record(v, 'repo scan');
+  return { repos: list(f, 'repos', parseRepo), unavailable: list(f, 'unavailable', folderPath) };
 }
 
 function parseWorktreeAt(v: unknown, at: string): WorktreeInfo {

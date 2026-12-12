@@ -13,6 +13,7 @@ import { Leader, type LeaderAction } from './leader.ts';
 import { PENDING_WORDS, coreState, shownPhase, voiceLine, voiceSignedIn, waitingCount, type CoreState } from './managerdata.ts';
 import { PresenceReporter } from './presence.ts';
 import { PreflightDialog } from './preflight.ts';
+import { repoFolders, type FolderChange } from './repos.ts';
 import { SettingsScreen, type SettingsTab } from './settings.ts';
 import type { Cell } from './sizing.ts';
 import { GAP, Stage } from './stage.ts';
@@ -34,7 +35,7 @@ import {
   type Change,
   type ChipLamp,
 } from './store.ts';
-import { deckCall, errorText, inTauri, invoke, listen } from './bridge.ts';
+import { deckCall, errorText, inTauri, invoke, isMac, listen } from './bridge.ts';
 import { OUTCOME_WORDS, STATUS_WORDS } from './taskdata.ts';
 import { TasksScreen } from './tasks.ts';
 import { TaskPicker } from './taskpick.ts';
@@ -296,6 +297,7 @@ export class App {
       },
       log: (entry) => this.dock.log(entry),
       saved: () => this.readAppInfo(),
+      changeRepoFolders: (action) => this.changeRepoFolders(action),
       opened: (pane) => {
         this.store.upsert(pane);
         this.hidden.delete(pane.id);
@@ -322,10 +324,6 @@ export class App {
 
   get linked(): boolean {
     return this.link?.state === 'up' && this.store.boot !== null;
-  }
-
-  panes(): PaneInfo[] {
-    return this.store.list();
   }
 
   /** True in remote mode: panes run on the host and workspaces sync. */
@@ -391,10 +389,12 @@ export class App {
       if (e) this.onStage(e);
     });
     await listen('sync', (raw) => {
+      if (!this.remote) return;
       const e = this.parsePushed('sync report', raw, parseSyncEvent);
       if (e) this.onSync(e);
     });
     await listen('sync_alert', (raw) => {
+      if (!this.remote) return;
       const e = this.parsePushed('sync alert', raw, parseSyncAlert);
       if (e) this.onAlert(e);
     });
@@ -416,18 +416,28 @@ export class App {
     this.render();
   }
 
+  /** The picker, launcher and Settings all use the saved paths, never guesses. */
+  async changeRepoFolders(action: FolderChange): Promise<boolean> {
+    const folders = await repoFolders(action);
+    if (!folders) return false;
+    if (this.info) this.info.repo_folders = folders;
+    this.launcher.foldersChanged();
+    this.render();
+    return true;
+  }
+
   private bindChrome(): void {
     byId('new-btn').addEventListener('click', () => void this.newTerminal());
     const newMenu = byId('new-menu', HTMLButtonElement);
     newMenu.addEventListener('click', () =>
       showMenu(newMenu, [
-        { text: this.remote ? 'Terminal on the VPS' : 'Terminal', hint: '⌃Space ↵', click: () => void this.newTerminal() },
+        { text: this.remote ? 'Terminal on the VPS' : isMac ? 'Terminal on this Mac' : 'Terminal', hint: '⌃Space ↵', click: () => void this.newTerminal() },
         ...(this.remote ? [{ text: 'Terminal on this laptop', click: () => this.newLaptopTerminal() }] : []),
-        { text: 'Agent in a project…', hint: '⌃Space n', click: () => this.launcher.open() },
+        { text: this.remote ? 'Start an agent on the VPS…' : 'Start a local agent…', hint: '⌃Space n', click: () => this.launcher.open() },
       ]),
     );
     byId('empty-terminal').addEventListener('click', () => void this.newTerminal());
-    byId('empty-agent').addEventListener('click', () => this.launcher.open());
+    byId('empty-settings').addEventListener('click', () => this.showSettings('deck'));
     byId('inspector-btn').addEventListener('click', () => this.toggleInspector());
     byId('nav-workbench').addEventListener('click', () => this.showWall());
     byId('nav-tasks').addEventListener('click', () => this.showTasks());
@@ -620,7 +630,7 @@ export class App {
       const [projects, workspaces, sync, host] = await Promise.all([
         deckCall({ cmd: 'project_list' }).then(parseProjectList),
         deckCall({ cmd: 'workspace_list' }).then(parseWorkspaceList),
-        invoke('sync_status').then(parseSyncStatusList),
+        this.remote ? invoke('sync_status').then(parseSyncStatusList) : [],
         deckCall({ cmd: 'host_info' }).then(parseHostInfo),
       ]);
       this.projectsError = null;
@@ -1521,7 +1531,7 @@ export class App {
     this.started({
       id: localPaneId(this.localCount),
       kind: 'shell',
-      title: 'laptop',
+      title: this.remote ? 'laptop' : 'terminal',
       cwd: this.info?.home ?? '~',
       lamp: 'running',
       unseen: false,
@@ -1542,8 +1552,12 @@ export class App {
     if (pane) this.taskPick.open(pane);
   }
 
-  /** A plain terminal in your home folder on the host: no project, no repo, no sync. */
+  /** A Mac shell must start under the current app to use its folder permissions. */
   async newTerminal(): Promise<void> {
+    if (isMac && !this.remote) {
+      this.newLaptopTerminal();
+      return;
+    }
     const host = this.store.host;
     if (!this.linked || !host) return;
     try {

@@ -5,7 +5,7 @@ import type { StageEvent, WorkspaceStage } from './types.ts';
 
 /** The stages in order; local mode has no sync. */
 const REMOTE_STAGES = ['laptop', 'workdir', 'sync', 'ready'] as const satisfies readonly WorkspaceStage[];
-const LOCAL_STAGES: readonly StepStage[] = ['laptop', 'workdir', 'ready'];
+const LOCAL_STAGES: readonly StepStage[] = ['laptop', 'ready'];
 
 export type StepStage = (typeof REMOTE_STAGES)[number];
 

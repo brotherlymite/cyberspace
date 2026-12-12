@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, UNIX_EPOCH};
 
-use deck_gitops::{Git, GitError, NewWorktree, default_roots, scan_repos};
+use deck_gitops::{Git, GitError, NewWorktree, scan_repos};
 
 /// Runs git for test setup, with hooks off, and returns its output.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -166,24 +166,6 @@ fn scan_reports_a_detached_head() {
     let repos = scan_repos(&[root], 1);
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].branch, None);
-}
-
-#[test]
-fn default_roots_lists_existing_folders_once() {
-    let (_temp, home) = temp_root();
-    for name in ["code", "Projects", "Desktop"] {
-        fs::create_dir(home.join(name)).unwrap();
-    }
-    fs::write(home.join("Documents"), "not a folder").unwrap();
-    symlink(home.join("code"), home.join("dev")).unwrap();
-    assert_eq!(
-        default_roots(&home),
-        [
-            home.join("code"),
-            home.join("Projects"),
-            home.join("Desktop")
-        ]
-    );
 }
 
 #[test]

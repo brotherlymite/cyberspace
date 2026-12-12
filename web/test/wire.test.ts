@@ -10,7 +10,8 @@ import {
   parseLinkState,
   parsePaneId,
   parsePermission,
-  parseRepoList,
+  parseRepoFolders,
+  parseRepoScan,
   parseRepoStatus,
   parseSnapshot,
   parseTermId,
@@ -175,28 +176,37 @@ test('link states and app info parse', () => {
   assert.deepEqual(parseLinkState({ state: 'down', detail: 'old', fix: 'install_deck' }), { state: 'down', detail: 'old', fix: 'install_deck' });
   assert.throws(() => parseLinkState({ state: 'down', fix: 'reboot' }));
   refused(() => parseLinkState({ state: 'sideways' }), /^link\.state/);
-  assert.deepEqual(parseAppInfo({ version: '0.1.0', mode: 'local', deck: '', home: '/Users/me', mutagen: 'Mutagen 0.18.1' }), {
+  assert.deepEqual(parseAppInfo({ version: '0.1.0', mode: 'local', deck: '', home: '/Users/me', repo_folders: [], mutagen_installed: true }), {
     version: '0.1.0',
     mode: 'local',
     deck: '',
     home: '/Users/me',
-    mutagen: 'Mutagen 0.18.1',
+    repo_folders: [],
+    mutagen_installed: true,
   });
   refused(() => parseAppInfo({ version: '0.1.0', mode: 'cloud', deck: '', home: '/' }), /^app info\.mode/);
-  assert.deepEqual(parseAppInfo({ version: '0.1.0', mode: 'remote', host: 'me@vps', deck: '.local/bin/deck', home: '/Users/me', mutagen: null }), {
+  assert.deepEqual(parseAppInfo({ version: '0.1.0', mode: 'remote', host: 'me@vps', deck: '.local/bin/deck', home: '/Users/me', repo_folders: ['/work'], mutagen_installed: false }), {
     version: '0.1.0',
     mode: 'remote',
     host: 'me@vps',
     deck: '.local/bin/deck',
     home: '/Users/me',
-    mutagen: null,
+    repo_folders: ['/work'],
+    mutagen_installed: false,
   });
 });
 
+test('cancelling the folder picker differs from saving an empty list', () => {
+  assert.equal(parseRepoFolders(null), null);
+  assert.deepEqual(parseRepoFolders([]), []);
+  refused(() => parseRepoFolders(['/repo', 3]), /^repo folders\[1\]/);
+  refused(() => parseRepoFolders(['relative']), /^repo folders\[0\]/);
+});
+
 test('repo scans and repo status parse', () => {
-  assert.deepEqual(parseRepoList([{ path: '/r/a', name: 'a', branch: null, origin: 'git@x:a', modified: 3 }]), [
-    { path: '/r/a', name: 'a', branch: null, origin: 'git@x:a', modified: 3 },
-  ]);
+  const repos = [{ path: '/r/a', name: 'a', branch: null, origin: 'git@x:a', modified: 3 }];
+  assert.deepEqual(parseRepoScan({ repos, unavailable: ['/offline'] }), { repos, unavailable: ['/offline'] });
+  refused(() => parseRepoScan({ repos, unavailable: [false] }), /^repo scan\.unavailable\[0\]/);
   const wt = { path: '/r/a-task', branch: 'cd/task', head: 'abc123', locked: false };
   assert.deepEqual(parseRepoStatus({ branch: 'main', changed: 2, untracked: 0, worktrees: [wt] }), {
     branch: 'main',

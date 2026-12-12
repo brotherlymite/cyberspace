@@ -12,6 +12,7 @@
     "allow-term-write",
     "allow-term-resize",
     "allow-term-close",
+    "allow-repo-folders",
     "allow-repos-scan",
     "allow-repo-status",
     "allow-app-info",

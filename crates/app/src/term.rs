@@ -599,6 +599,33 @@ mod tests {
     }
 
     #[test]
+    fn a_direct_login_shell_can_list_a_nested_project_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let projects = tmp.path().join("Desktop/misc/projects");
+        std::fs::create_dir_all(projects.join("local-repo")).unwrap();
+        let terms = Arc::new(Terminals::default());
+        let (tx, rx) = mpsc::channel();
+        let id = terms
+            .open(
+                Path::new("/bin/sh"),
+                &LOGIN_SHELL_ARGS,
+                OsStr::new(TEST_PATH),
+                80,
+                24,
+                TestOut(Mutex::new(tx)),
+            )
+            .unwrap();
+        let cd = deck_proto::text::shell_join(&["cd", projects.to_str().unwrap()]).unwrap();
+        terms
+            .write(id, format!("{cd} && /bin/ls -1; exit $?\r").into_bytes())
+            .unwrap();
+        let (out, code) = collect(&rx);
+        let text = String::from_utf8_lossy(&out);
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.lines().any(|line| line == "local-repo"), "{text}");
+    }
+
+    #[test]
     fn a_laptop_terminal_runs_a_login_shell_in_the_home_folder() {
         let terms = Arc::new(Terminals::default());
         let (tx, rx) = mpsc::channel();

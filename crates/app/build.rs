@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "term_write",
     "term_resize",
     "term_close",
+    "repo_folders",
     "repos_scan",
     "repo_status",
     "app_info",

@@ -32,8 +32,8 @@ const MAX_SIZE: u64 = 64 * 1024;
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    scan: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scan: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<Mode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -90,8 +90,8 @@ pub struct Remote {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Config {
-    /// The folders to scan for repos. `None` means the default folders.
-    pub scan: Option<Vec<PathBuf>>,
+    /// Only the folders the user chose. No folders means no discovery.
+    pub scan: Vec<PathBuf>,
     pub mode: Mode,
     /// Set whenever the file names a host, in local mode too.
     pub remote: Option<Remote>,
@@ -99,14 +99,6 @@ pub struct Config {
 }
 
 impl Config {
-    /// The folders to scan: the ones from the file that exist, or the defaults.
-    pub fn roots(&self, home: &Path) -> Vec<PathBuf> {
-        match &self.scan {
-            Some(list) => list.iter().filter(|p| p.is_dir()).cloned().collect(),
-            None => deck_gitops::default_roots(home),
-        }
-    }
-
     /// The host to use: `Some` in remote mode only.
     pub fn active_remote(&self) -> Option<&Remote> {
         match self.mode {
@@ -172,14 +164,11 @@ pub fn parse(text: &str, home: &Path) -> Result<Config, String> {
 }
 
 fn check(file: File, home: &Path) -> Result<Config, String> {
-    let scan = match file.scan {
-        Some(list) => Some(
-            list.iter()
-                .map(|s| expand(s, home, "scan folder"))
-                .collect::<Result<_, _>>()?,
-        ),
-        None => None,
-    };
+    let scan = file
+        .scan
+        .iter()
+        .map(|s| expand(s, home, "scan folder"))
+        .collect::<Result<_, _>>()?;
     let remote = file
         .remote
         .map(|r| {
@@ -241,11 +230,53 @@ pub fn expand(raw: &str, home: &Path, what: &str) -> Result<PathBuf, String> {
 
 /// The settings as the window sees them.
 pub fn settings(home: &Path) -> Result<Settings, String> {
-    let file = match read(home)? {
-        Some(text) => parse_file(&text).map_err(|e| format!("{}: {e}", path(home).display()))?,
-        None => File::default(),
-    };
-    Ok(view(&file))
+    Ok(view(&read_file(home)?))
+}
+
+fn read_file(home: &Path) -> Result<File, String> {
+    match read(home)? {
+        Some(text) => parse_file(&text).map_err(|e| {
+            format!(
+                "{}: {e}. Fix the file or remove it, then save again",
+                path(home).display()
+            )
+        }),
+        None => Ok(File::default()),
+    }
+}
+
+/// Only the native picker supplies folders to add.
+pub(crate) enum FolderChange {
+    Add(Vec<PathBuf>),
+    Remove(String),
+}
+
+/// Change only discovery. Saving folders must not restart the link or
+/// close terminals. Keep missing folders until the user removes them.
+pub(crate) fn repo_folders(home: &Path, change: FolderChange) -> Result<Vec<PathBuf>, String> {
+    let mut file = read_file(home)?;
+    match change {
+        FolderChange::Add(paths) => {
+            let home_dir = std::fs::canonicalize(home).map_err(|e| e.to_string())?;
+            for path in paths {
+                let real = crate::repos::checked_folder(&home_dir, &path)?;
+                if !file.scan.iter().any(|raw| {
+                    expand(raw, home, "scan folder").is_ok_and(|p| p == real || p == path)
+                }) {
+                    file.scan.push(crate::work::path_text(&real)?.to_owned());
+                }
+            }
+        }
+        FolderChange::Remove(path) => {
+            file.scan.retain(|raw| {
+                !expand(raw, home, "scan folder").is_ok_and(|p| p == Path::new(&path))
+            });
+        }
+    }
+    let mut draft = make_draft(file, home)?;
+    let scan = std::mem::take(&mut draft.config.scan);
+    draft.write(home)?;
+    Ok(scan)
 }
 
 fn view(file: &File) -> Settings {
@@ -279,15 +310,7 @@ pub fn draft(
     ssh_config: Option<&str>,
     deck: Option<&str>,
 ) -> Result<Draft, String> {
-    let mut file = match read(home)? {
-        Some(text) => parse_file(&text).map_err(|e| {
-            format!(
-                "{}: {e}. Fix the file or remove it, then save again",
-                path(home).display()
-            )
-        })?,
-        None => File::default(),
-    };
+    let mut file = read_file(home)?;
     let blank = |s: Option<&str>| {
         s.map(str::trim)
             .filter(|s| !s.is_empty())
@@ -299,7 +322,14 @@ pub fn draft(
         ssh_config: blank(ssh_config),
         deck: blank(deck).filter(|d| d != crate::ssh::DEFAULT_DECK),
     });
+    make_draft(file, home)
+}
+
+fn make_draft(file: File, home: &Path) -> Result<Draft, String> {
     let text = toml::to_string(&file).map_err(|e| format!("could not write the settings: {e}"))?;
+    if text.len() as u64 > MAX_SIZE {
+        return Err("The settings would be larger than 64 KiB.".into());
+    }
     // What is written must load again.
     let settings = view(&file);
     let config = check(file, home)?;
@@ -390,11 +420,11 @@ mod tests {
         let c = parse(r#"scan = ["~/code", "~", "/srv/repos"]"#, home).unwrap();
         assert_eq!(
             c.scan,
-            Some(vec![
+            [
                 PathBuf::from("/home/me/code"),
                 PathBuf::from("/home/me"),
                 PathBuf::from("/srv/repos"),
-            ])
+            ]
         );
     }
 
@@ -490,12 +520,83 @@ mod tests {
         std::fs::create_dir_all(path(home.path()).parent().unwrap()).unwrap();
         std::fs::write(path(home.path()), "scan = [\"~/code\", \"~/gone\"]\n").unwrap();
         let c = load(home.path()).unwrap();
-        // Folders that do not exist are left out of the scan.
-        assert_eq!(c.roots(home.path()), vec![code]);
+        assert_eq!(c.scan, [code, home.path().join("gone")]);
 
         std::fs::write(path(home.path()), "scan = 3\n").unwrap();
         let err = load(home.path()).unwrap_err();
         assert!(err.contains("config.toml"), "{err}");
+    }
+
+    #[test]
+    fn discovery_starts_and_ends_empty_and_keeps_other_settings() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let default = home.join("code");
+        let desktop = home.join("Desktop/misc/projects");
+        let elsewhere = home.join("work & study");
+        for path in [&default, &desktop, &elsewhere] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let file = path(&home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "mode = 'remote'\n[remote]\nhost = 'vps'\n[[sync]]\nrepo = '~/code/app'\nignore = ['big/']\n",
+        )
+        .unwrap();
+        assert!(load(&home).unwrap().scan.is_empty());
+        let alias = home.join("alias");
+        std::os::unix::fs::symlink(&desktop, &alias).unwrap();
+        let picked = repo_folders(&home, FolderChange::Add(vec![desktop.clone(), alias])).unwrap();
+        assert_eq!(picked, std::slice::from_ref(&desktop));
+        repo_folders(
+            &home,
+            FolderChange::Add(vec![elsewhere.clone(), desktop.clone()]),
+        )
+        .unwrap();
+        let config = load(&home).unwrap();
+        assert_eq!(config.scan, [desktop.clone(), elsewhere.clone()]);
+        assert_eq!(config.active_remote().unwrap().host.to_string(), "vps");
+        assert_eq!(config.sync[0].rules.ignore, ["big/"]);
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        for path in [&desktop, &elsewhere] {
+            repo_folders(&home, FolderChange::Remove(path.display().to_string())).unwrap();
+            assert!(path.is_dir());
+        }
+        assert!(load(&home).unwrap().scan.is_empty());
+    }
+
+    #[test]
+    fn invalid_or_inaccessible_picks_leave_the_whole_scan_list_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let good = home.join("code");
+        std::fs::create_dir(&good).unwrap();
+        let file = path(&home);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let old = "scan = ['~/unmounted']\n";
+        std::fs::write(&file, old).unwrap();
+        let home_link = home.join("alias");
+        std::os::unix::fs::symlink(&home, &home_link).unwrap();
+        let mut refused = vec![home_link, home.join("missing"), file.clone(), "/".into()];
+        let denied = home.join("denied");
+        std::fs::create_dir(&denied).unwrap();
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Some CI users can read mode 000 directories.
+        if std::fs::read_dir(&denied).is_err() {
+            refused.push(denied.clone());
+        }
+        for path in refused {
+            let change = FolderChange::Add(vec![good.clone(), path]);
+            assert!(repo_folders(&home, change).is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+        }
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let added = repo_folders(&home, FolderChange::Add(vec![good.clone()])).unwrap();
+        assert_eq!(added, [home.join("unmounted"), good]);
     }
 
     #[test]
@@ -515,7 +616,7 @@ mod tests {
         .unwrap();
         assert_eq!(saved.host.as_deref(), Some("vps"));
         let c = load(home.path()).unwrap();
-        assert_eq!(c.scan, Some(vec![home.path().join("code")]));
+        assert_eq!(c.scan, [home.path().join("code")]);
         assert_eq!(c.active_remote().unwrap().host.to_string(), "vps");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(
@@ -531,7 +632,7 @@ mod tests {
         let c = load(home.path()).unwrap();
         assert_eq!(c.mode, Mode::Local);
         assert_eq!(c.remote, None);
-        assert!(c.scan.is_some());
+        assert_eq!(c.scan, [home.path().join("code")]);
         let leftovers = std::fs::read_dir(file.parent().unwrap()).unwrap().count();
         assert_eq!(leftovers, 1, "no temp files are left behind");
     }

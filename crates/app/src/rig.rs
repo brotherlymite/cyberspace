@@ -589,7 +589,7 @@ fn wait_project(ctx: &Ctx, id: &ProjectId) -> ProjectInfo {
 
 /// The monitor's report of `ws` after one look.
 fn report_of(ctx: &Ctx, ws: &WorkspaceId) -> SyncReport {
-    syncmon::tick(ctx, 1);
+    syncmon::tick(ctx, ctx.remote().unwrap(), 1);
     syncmon::status(&ctx.shared.sync)
         .into_iter()
         .find(|s| s.workspace == ws.as_str())
@@ -665,7 +665,10 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
     // The project: Checking (which makes deckd a remote deck), Seeding,
     // Ready.
     let preflight = projects::preflight(&ctx, &repo).unwrap();
-    assert_eq!(preflight.stays_home.secrets, [".env"]);
+    let projects::Destination::Remote(survey) = &preflight.destination else {
+        panic!("expected a VPS survey");
+    };
+    assert_eq!(survey.stays_home.secrets, [".env"]);
     let project = projects::setup(&ctx, &repo, "shop", &preflight.default_branch).unwrap();
     let err = projects::setup(&ctx, &repo, "shop", "main").unwrap_err();
     assert!(
@@ -684,8 +687,7 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
         Some(preflight.head_commit.as_str())
     );
 
-    // A start that fails before its first sync (here: no Mutagen for it)
-    // leaves no workspace behind.
+    // A missing sync tool must not create a worktree or a VPS workspace.
     let no_sync = Ctx {
         link: Arc::clone(&link),
         at: Where::Remote(Remote {
@@ -699,9 +701,14 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
         events: Arc::clone(&ctx.events),
         shared: Arc::clone(&ctx.shared),
     };
-    let err =
-        workspaces::start(&no_sync, &project.id, &workspaces::Place::Current, None).unwrap_err();
-    assert!(err.contains("was removed"), "{err}");
+    let rejected = workspaces::Place::NewWorktree {
+        from: "main".into(),
+        slug: "blocked".into(),
+        bring_changes: false,
+    };
+    let err = workspaces::start(&no_sync, &project.id, &rejected, None).unwrap_err();
+    assert_eq!(err, work::MUTAGEN_MISSING);
+    assert!(!rig.path("code/shop-wt/blocked").exists());
     let left: Vec<WorkspaceInfo> = ctx.call(Request::WorkspaceList).unwrap();
     assert!(left.is_empty(), "{left:?}");
 

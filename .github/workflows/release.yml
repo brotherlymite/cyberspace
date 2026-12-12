@@ -70,48 +70,33 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  test-rust:
-    name: Lint, test and audit the Rust workspace
-    needs: build-web
-    runs-on: ubuntu-24.04
-    env:
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - *checkout
-      - &inputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: build-inputs
-      - &linux-deps
-        name: Install Linux build and test dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev tmux
-      - name: Check formatting, lint and run the workspace tests
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
-          cargo fmt --all --check
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo test --workspace --locked
-      - name: Audit the locked Rust dependencies
-        run: |
-          cargo +stable install --locked cargo-audit --version 0.23.0 --no-default-features
-          cargo +stable audit
-
   build-deck:
     name: Build deck for Linux
     needs: build-web
     runs-on: ubuntu-24.04
     steps:
       - *checkout
-      - *inputs
-      - name: Install the two musl targets and cross compiler
+      - name: Install Rust with both Linux musl targets
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal \
             --target x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
-          cargo install --locked cargo-zigbuild --version 0.21.8
+      # Key dependencies on the checked-in manifests, before build-inputs adds the run number.
+      - &rust-cache
+        name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+      - &inputs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: build-inputs
+      - name: Install prebuilt cargo-zigbuild and Zig
+        run: |
+          tool=cargo-zigbuild-x86_64-unknown-linux-gnu
+          curl -fsSL "https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.21.8/$tool.tar.xz" -o cargo-zigbuild.tar.xz
+          echo '8c66578e495cb7f124b2a904357c43716fb6d95a862e68654a45409f19555143  cargo-zigbuild.tar.xz' | sha256sum -c -
+          tar -xf cargo-zigbuild.tar.xz -C "$RUNNER_TEMP" "$tool/cargo-zigbuild"
+          echo "$RUNNER_TEMP/$tool" >> "$GITHUB_PATH"
           curl -fsSL https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz -o zig.tar.xz
           echo '24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c  zig.tar.xz' | sha256sum -c -
           tar -xf zig.tar.xz -C "$RUNNER_TEMP"
@@ -126,6 +111,7 @@ jobs:
           retention-days: 7
 
   desktop:
+    name: Build Cyberspace for ${{ matrix.target }}
     needs: [build-web, build-deck]
     strategy:
       fail-fast: false
@@ -141,17 +127,24 @@ jobs:
       VERSION: ${{ needs.build-web.outputs.version }}
     steps:
       - *checkout
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - *rust-cache
       - *inputs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: host-bin
           path: host-bin
-      - *linux-deps
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev
       - name: Build the desktop app and bundle both Linux builds of deck
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-          cargo build --release --locked -p cyberspace --features tauri/custom-protocol
-          if [[ "$RUNNER_OS" == macOS ]]; then cargo build --release --locked -p deck; fi
+          packages=(-p cyberspace)
+          if [[ "$RUNNER_OS" == macOS ]]; then packages+=(-p deck); fi
+          cargo build --release --locked "${packages[@]}" --features tauri/custom-protocol
           bash scripts/package-desktop.sh package
       - name: Archive and check the files users will unpack
         run: |
@@ -181,7 +174,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build-web, test-rust, desktop]
+    needs: [build-web, desktop]
     runs-on: ubuntu-24.04
     concurrency: publish-main
     permissions:

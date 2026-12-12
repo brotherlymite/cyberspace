@@ -10,6 +10,14 @@ Works with the agent CLIs you already use: omp, Claude Code, Antigravity and mor
 
 </div>
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/brotherlymite/cyberspace/main/scripts/install.sh | bash -s -- --deps
+```
+
+Open **Cyberspace** from your applications. Pick **This laptop** or [set up a VPS](#set-up-a-vps). You can run the same command again to update.
+
 ---
 
 Agents run on your server around the clock. You run them from one window.
@@ -96,37 +104,9 @@ There are three parts:
 
 ---
 
-## Install
-
-You need:
-- **Laptop:** macOS or Linux, [Rust](https://rustup.rs) 1.86+, Node.js 20+ (only for the build), [Mutagen](https://mutagen.io) 0.18 for VPS mode, and [tmux](https://github.com/tmux/tmux) 3.2+ for local mode.
-- **VPS:** any Linux on x86_64 or arm64 that you can reach with an ssh key.
-- **Agents:** at least one agent CLI signed in with your own account. The app can install it on the VPS for you.
-
-```sh
-git clone https://github.com/brotherlymite/cyberspace.git
-cd cyberspace
-npm --prefix web ci && npm --prefix web run build     # the window
-cargo build --release -p deck -p cyberspace           # the app and deck
-```
-
-For VPS mode, also build the Linux `deck` that the app copies to your server:
-
-```sh
-brew install zig mutagen-io/mutagen/mutagen
-cargo install --locked cargo-zigbuild --version 0.21.8
-rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-sh scripts/build-host-deck.sh                         # writes host-bin/
-export CYBERSPACE_HOST_BIN="$PWD/host-bin"
-```
-
-Run it:
-
-```sh
-./target/release/cyberspace
-```
-
 ## Set up a VPS
+
+Use a Linux server on x86_64 or ARM64. Both builds of `deck` are in the app. You don't need to run the installer on the server.
 
 1. **ssh:** make sure `ssh you@server` works with a key, and add the server to `~/.ssh/config` (Mutagen reads only that file):
    ```
@@ -178,24 +158,16 @@ The leader key is `Ctrl+Space`, then press one key:
 
 ---
 
-## Configuration
+## Development
 
-Most settings are in the app. Behind them are plain files:
+Use Rust 1.86+, Node.js 24 with npm and the [Tauri build prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-```toml
-# Laptop: ~/.config/cyberspace/config.toml
-mode = "remote"              # or "local"
-[remote]
-host = "myvps"               # an ssh Host, or user@host
+```sh
+git clone https://github.com/brotherlymite/cyberspace.git
+cd cyberspace
+npm --prefix web ci && npm --prefix web run build
+cargo build --locked -p deck && cargo run --locked -p cyberspace
 ```
 
-```toml
-# VPS: ~/cyberspace/home/config.toml   (local mode: ~/.cyberspace/config.toml)
-[queue]
-concurrency = 1              # queued tasks that run at once
-```
-
-**Environment variables:** `CYBERSPACE_DECK` sets where the `deck` binary is, `CYBERSPACE_HOST_BIN` sets where the Linux builds are, and `DECK_HOME` sets deckd's data folder.
-
-**Add an agent CLI:** copy a file from `harnesses/` to `~/.config/cyberspace/harnesses/<name>.toml` on the host, edit its commands, and check it with `deck doctor`. No rebuild is needed.
+For VPS development, run `sh scripts/build-host-deck.sh` first. It lists any missing cross-build tools.
 

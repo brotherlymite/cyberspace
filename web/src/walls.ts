@@ -131,11 +131,9 @@ export class Walls {
     return true;
   }
 
-  /** A JSON value for the save; `keep` picks the panes worth keeping (deckd's, not the window's own). */
-  toJSON(keep: (id: PaneId) => boolean): { pages: WallId[]; current: WallId; of: Record<string, WallId> } {
-    const of: Record<string, WallId> = {};
-    for (const [id, wall] of this.of) if (keep(id)) of[id] = wall;
-    return { pages: [...this.pages], current: this.shown, of };
+  /** A JSON value for the save. */
+  toJSON(): { pages: WallId[]; current: WallId; of: Record<string, WallId> } {
+    return { pages: [...this.pages], current: this.shown, of: Object.fromEntries(this.of) };
   }
 }
 

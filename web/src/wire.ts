@@ -10,6 +10,7 @@ import {
   APP_MODES,
   CHANNELS,
   EVENT_KINDS,
+  FOLDER_KINDS,
   GATES,
   INSTALL_KINDS,
   LAMP_VALUES,
@@ -37,6 +38,7 @@ import {
   TELEGRAM_STATES,
   TERM_MESSAGE_TYPES,
   TOOL_KINDS,
+  USAGE_STATES,
   WEEKDAYS,
   WORKSPACE_STAGES,
   type AppInfo,
@@ -48,6 +50,7 @@ import {
   type HostInfo,
   type HostReport,
   type InstallHow,
+  type LaptopTerm,
   type LinkState,
   type LoginProvider,
   type LoginState,
@@ -67,6 +70,7 @@ import {
   type Preflight,
   type ProjectId,
   type ProjectInfo,
+  type ProjectProgress,
   type ProviderId,
   type RepoInfo,
   type RepoScan,
@@ -278,7 +282,7 @@ export function parsePaneId(v: unknown, at = 'pane id'): PaneId {
   return v;
 }
 
-// A laptop terminal lives in the window only: L, then digits. deckd never makes or sees such an id.
+// A laptop terminal belongs to the window, not to deckd: L, then digits. deckd never makes or sees such an id.
 const LOCAL_ID = /^L[1-9][0-9]{0,11}$/;
 
 function isLocalId(s: string): s is PaneId {
@@ -689,19 +693,25 @@ function parseUsageWindow(v: unknown, at: string): UsageWindowInfo {
   const f = record(v, at);
   return {
     name: str(f, 'name'),
+    ...opt('account', optStr(f, 'account')),
     ...opt('remaining_percent', optUint(f, 'remaining_percent', U8)),
     ...opt('resets_at', optInt(f, 'resets_at')),
   };
 }
 
+const usageState = oneOf(USAGE_STATES);
+
 /** A harness's last usage read, and the answer of `usage_refresh`. */
 export function parseUsageReport(v: unknown, at = 'usage report'): UsageReport {
   const f = record(v, at);
+  const quiet = strs(f, 'accounts_without_usage');
   return {
     harness: str(f, 'harness'),
     read_at: int(f, 'read_at'),
     windows: orDefault(f, 'windows', (g, key) => list(g, key, parseUsageWindow), []),
+    ...opt('accounts_without_usage', quiet.length > 0 ? quiet : undefined),
     ...opt('error', optStr(f, 'error')),
+    ...opt('state', get(f, 'state') === undefined ? undefined : usageState(f, 'state')),
   };
 }
 
@@ -1100,7 +1110,7 @@ export function parseAppInfo(v: unknown): AppInfo {
   };
 }
 
-/** The walls the window saved (in its own storage) at its last run. Panes that are not deckd's are left out. */
+/** The walls the window saved (in its own storage) at its last run. Entries that are not pane ids are left out. */
 export function parseWallSave(v: unknown): WallSave {
   const f = record(v, 'walls');
   const pages = list(f, 'pages', (x, at) => (isInt(x) && x > 0 ? x : fail(at, 'a wall number', x)));
@@ -1108,9 +1118,19 @@ export function parseWallSave(v: unknown): WallSave {
   const of = new Map<PaneId, WallId>();
   const saved = record(get(f, 'of'), where(f, 'of'));
   for (const [id, wall] of Object.entries(saved.values)) {
-    if (isPaneId(id) && isInt(wall)) of.set(id, wall);
+    if ((isPaneId(id) || isLocalId(id)) && isInt(wall)) of.set(id, wall);
   }
   return { pages, current, of };
+}
+
+/** The laptop terminals the window saved (in its own storage) at its last run. */
+export function parseLaptopTerms(v: unknown): LaptopTerm[] {
+  return listOf(v, 'laptop terminals', (x, at) => {
+    const f = record(x, at);
+    const id = str(f, 'id');
+    if (!isLocalId(id)) fail(where(f, 'id'), 'a laptop terminal id (L and 1 to 12 digits)', id);
+    return { id, title: str(f, 'title'), cwd: str(f, 'cwd'), created: int(f, 'created') };
+  });
 }
 
 /** The answer of `settings_get` and `settings_set`. */
@@ -1205,8 +1225,9 @@ export function parsePreflight(v: unknown): Preflight {
   const base = {
     repo: str(f, 'repo'),
     name: str(f, 'name'),
-    default_branch: str(f, 'default_branch'),
-    head_commit: str(f, 'head_commit'),
+    git: bool(f, 'git'),
+    default_branch: nullStr(f, 'default_branch'),
+    head_commit: nullStr(f, 'head_commit'),
     existing: existing === undefined || existing === null ? null : parseProjectInfo(existing, where(f, 'existing')),
   };
   const mode = oneOf(APP_MODES)(f, 'mode');
@@ -1225,6 +1246,15 @@ export function parsePreflight(v: unknown): Preflight {
     },
     secrets_found: orDefault(f, 'secrets_found', (g, key) => list(g, key, parseSecretFinding), []),
     laptop_code: strs(f, 'laptop_code'),
+  };
+}
+
+/** The Tauri event `project_progress`. */
+export function parseProjectProgress(v: unknown): ProjectProgress {
+  const f = record(v, 'project progress');
+  return {
+    project: parseProjectId(get(f, 'project'), where(f, 'project')),
+    sent: uint(f, 'sent', Number.MAX_SAFE_INTEGER),
   };
 }
 
@@ -1289,6 +1319,7 @@ function parseRepo(v: unknown, at: string): RepoInfo {
     branch: nullStr(f, 'branch'),
     origin: nullStr(f, 'origin'),
     modified: int(f, 'modified'),
+    git: bool(f, 'git'),
   };
 }
 
@@ -1322,6 +1353,7 @@ function parseWorktreeAt(v: unknown, at: string): WorktreeInfo {
 export function parseRepoStatus(v: unknown): RepoStatus {
   const f = record(v, 'repo status');
   return {
+    kind: oneOf(FOLDER_KINDS)(f, 'kind'),
     branch: nullStr(f, 'branch'),
     changed: int(f, 'changed'),
     untracked: int(f, 'untracked'),

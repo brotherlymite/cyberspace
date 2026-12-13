@@ -479,7 +479,7 @@ fn usage_reports_parse_with_the_agy_manifest() {
         {"model_group": "Gemini Pro", "remaining_percent": 71, "reset_time": "2026-12-09T21:00:00Z"},
         {"model_group": "Claude and GPT", "remaining_percent": "12.5%"}
     ]}"#;
-    let rows = agy.parse_usage(report).unwrap();
+    let rows = agy.parse_usage(report).unwrap().windows;
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].name, "Gemini Pro");
     assert_eq!(rows[0].remaining_percent, Some(71.0));
@@ -490,40 +490,78 @@ fn usage_reports_parse_with_the_agy_manifest() {
     assert!(reg.get("claude").unwrap().manifest.usage_argv().is_none());
 }
 
-/// The shape of `omp usage --json`, verified with omp 19.4.9.
+/// The shape of `omp usage --json`, verified with omp 19.5.1: one report
+/// for each account, so two accounts of one provider repeat the window
+/// names. The emails are made up.
 const OMP_USAGE: &str = r#"{"generatedAt":1796800000000,"reports":[
-  {"provider":"anthropic","fetchedAt":1796800000000,"limits":[
+  {"provider":"openai-codex","fetchedAt":1796800000000,"metadata":{"planType":"plus","email":"one@example.com","credentialId":1},"limits":[
+    {"id":"openai-codex:primary","label":"7 days","window":{"id":"7d","label":"7 days","durationMs":604800000,"resetsAt":1797300000000},
+     "amount":{"used":250000,"limit":1000000,"remaining":750000,"usedFraction":0.25,"remainingFraction":0.75,"unit":"tokens"},"status":"ok"}]},
+  {"provider":"anthropic","fetchedAt":1796800000000,"metadata":{"email":"one@example.com","orgName":"Team","credentialId":6},"limits":[
+    {"id":"anthropic:5h","label":"Claude 5 Hour","window":{"id":"5h","label":"5 Hour","durationMs":18000000},
+     "amount":{"used":0,"limit":100,"remaining":100,"usedFraction":0,"remainingFraction":1,"unit":"percent"},"status":"ok"},
+    {"id":"anthropic:7d","label":"Claude 7 Day","window":{"id":"7d","label":"7 Day","durationMs":604800000,"resetsAt":1797152400000},
+     "amount":{"used":86,"limit":100,"remaining":14,"usedFraction":0.86,"remainingFraction":0.14,"unit":"percent"},"status":"ok"}]},
+  {"provider":"anthropic","fetchedAt":1796800000000,"metadata":{"email":"two@example.com","credentialId":7},"limits":[
     {"id":"anthropic:5h","label":"Claude 5 Hour","window":{"id":"5h","label":"5 Hour","durationMs":18000000,"resetsAt":1796810000000},
      "amount":{"used":40,"limit":100,"remaining":60,"usedFraction":0.4,"remainingFraction":0.6,"unit":"percent"},"status":"ok"},
-    {"id":"anthropic:7d","label":"Claude 7 Day","window":{"id":"7d","label":"7 Day","durationMs":604800000,"resetsAt":1797152400000},
-     "amount":{"used":5,"limit":100,"remaining":95,"usedFraction":0.05,"remainingFraction":0.95,"unit":"percent"},"status":"ok"}]},
-  {"provider":"openai","fetchedAt":1796800000000,"limits":[
-    {"id":"openai:7d","label":"GPT 7 Day","window":{"id":"7d","label":"7 Day","durationMs":604800000,"resetsAt":1797300000000},
-     "amount":{"used":250000,"limit":1000000,"remaining":750000,"usedFraction":0.25,"remainingFraction":0.75,"unit":"tokens"},"status":"ok"}]}
-]}"#;
+    {"id":"anthropic:7d","label":"Claude 7 Day","window":{"id":"7d","label":"7 Day","durationMs":604800000,"resetsAt":1797757200000},
+     "amount":{"used":5,"limit":100,"remaining":95,"usedFraction":0.05,"remainingFraction":0.95,"unit":"percent"},"status":"ok"}]}
+],
+"accountsWithoutUsage":[{"provider":"anthropic","type":"oauth","email":"three@example.com"}],
+"disabledCredentials":[{"id":9,"provider":"openai-codex","type":"oauth","email":"four@example.com","cause":"refresh failed"}],
+"capacity":{}}"#;
 
 #[test]
-fn omp_usage_reads_every_provider() {
+fn omp_usage_reads_every_account() {
     let reg = builtins();
     let omp = &reg.get("omp").unwrap().manifest;
     assert_eq!(omp.usage_argv().unwrap(), ["omp", "usage", "--json"]);
-    let rows = omp.parse_usage(OMP_USAGE).unwrap();
-    let got: Vec<(&str, i64, Option<i64>)> = rows
+    let read = omp.parse_usage(OMP_USAGE).unwrap();
+    let got: Vec<(&str, &str, Option<i64>, Option<i64>)> = read
+        .windows
         .iter()
         .map(|w| {
-            let left = w.remaining_percent.unwrap();
-            (w.name.as_str(), left.round() as i64, w.resets_at)
+            let left = w.remaining_percent.map(|p| p.round() as i64);
+            (
+                w.account.as_deref().unwrap(),
+                w.name.as_str(),
+                left,
+                w.resets_at,
+            )
         })
         .collect();
+    let codex = "openai-codex · one@example.com";
+    let (one, two) = ("anthropic · one@example.com", "anthropic · two@example.com");
     assert_eq!(
         got,
         [
-            ("Claude 5 Hour", 60, Some(1_796_810_000)),
-            ("Claude 7 Day", 95, Some(1_797_152_400)),
             // The fraction works whatever the unit.
-            ("GPT 7 Day", 75, Some(1_797_300_000)),
+            (codex, "7 days", Some(75), Some(1_797_300_000)),
+            (one, "Claude 5 Hour", Some(100), None),
+            (one, "Claude 7 Day", Some(14), Some(1_797_152_400)),
+            (two, "Claude 5 Hour", Some(60), Some(1_796_810_000)),
+            (two, "Claude 7 Day", Some(95), Some(1_797_757_200)),
         ]
     );
+    assert_eq!(
+        read.accounts_without_usage,
+        [
+            "anthropic · three@example.com",
+            "openai-codex · four@example.com"
+        ]
+    );
+}
+
+#[test]
+fn omp_usage_with_no_account_reads_as_empty() {
+    let reg = builtins();
+    let omp = &reg.get("omp").unwrap().manifest;
+    // What omp 19.5.1 prints with no sign-in at all.
+    let none = r#"{"generatedAt":1796800000000,"reports":[],"accountsWithoutUsage":[],"disabledCredentials":[],"capacity":{}}"#;
+    let read = omp.parse_usage(none).unwrap();
+    assert!(read.windows.is_empty());
+    assert!(read.accounts_without_usage.is_empty());
 }
 
 #[test]

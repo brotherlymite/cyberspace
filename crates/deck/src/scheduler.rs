@@ -67,7 +67,7 @@ pub fn verdict(
             ),
         });
     }
-    if let Decision::Skip(why) = schedule::decide(kind, usage) {
+    if let Decision::Skip(why) = schedule::decide(kind, usage, now) {
         return Verdict::Skip(why);
     }
     match lane {
@@ -83,9 +83,8 @@ pub fn floor_after(kind: &ScheduleKind, planned: i64, usage: &[UsageReport]) -> 
     match kind {
         ScheduleKind::BeforeReset {
             harness, window, ..
-        } => schedule::find_window(usage, harness, window)
+        } => schedule::find_window(usage, harness, window, planned)
             .and_then(|w| w.resets_at)
-            .filter(|r| *r > planned)
             .unwrap_or(planned),
         ScheduleKind::Once { .. } | ScheduleKind::Repeat { .. } => planned,
     }
@@ -131,7 +130,7 @@ pub fn retry_time(
     let window: Option<&UsageWindowInfo> = match kind {
         ScheduleKind::BeforeReset {
             harness, window, ..
-        } => schedule::find_window(usage, harness, window),
+        } => schedule::find_window(usage, harness, window, now),
         ScheduleKind::Once { .. } | ScheduleKind::Repeat { .. } => {
             let harness = limited_harness?;
             usage
@@ -173,10 +172,13 @@ mod tests {
             read_at: NOW,
             windows: vec![UsageWindowInfo {
                 name: "Claude 7 Day".into(),
+                account: None,
                 remaining_percent: Some(left),
                 resets_at: Some(resets_at),
             }],
+            accounts_without_usage: Vec::new(),
             error: None,
+            state: None,
         }]
     }
 

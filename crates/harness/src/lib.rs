@@ -21,8 +21,8 @@ pub use deck_proto::{Lamp, PermissionLevel};
 pub use error::HarnessError;
 pub use manifest::{
     HooksMode, HostKind, InstallPlan, InstallShell, LineSelector, MAX_PROMPT, MAX_USAGE_JSON,
-    Manifest, ResultSpec, RunMode, RunResult, RunVars, SessionKeys, StreamFormat, UsageWindow,
-    VoiceInstall,
+    Manifest, ResultSpec, RunMode, RunResult, RunVars, SessionKeys, StreamFormat, UsageRead,
+    UsageWindow, VoiceInstall,
 };
 pub use registry::{Harness, Registry};
 pub use screen::{Classified, ScreenRules, strip_ansi};

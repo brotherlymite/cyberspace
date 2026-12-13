@@ -976,10 +976,22 @@ export class TaskPanel {
               attrs: { type: 'button', disabled: off },
               on: { click: () => void this.retryProject(project) },
             })
-          : null,
+          : h('button', {
+              class: 'btn btn-small',
+              text: 'Cancel',
+              title: 'Stop the project stages, such as a long copy to the host; Retry starts them again',
+              attrs: { type: 'button', disabled: off },
+              on: { click: () => void this.cancelProject(project) },
+            }),
         clear,
       ),
     );
+  }
+
+  private async cancelProject(project: ProjectInfo): Promise<void> {
+    await this.run('cancel the project stages', async () => {
+      this.host.store.upsertProject(parseProjectInfo(await invoke('project_cancel', { project: project.id })));
+    });
   }
 
   private async addProject(repo: string): Promise<void> {
@@ -998,13 +1010,16 @@ export class TaskPanel {
   private prepBox(task: TaskInfo, p: Prep, project: ProjectInfo): HTMLElement {
     const st = p.status;
     const branch = st?.branch ?? null;
+    // Only a repo with commits can make a new worktree.
+    const worktrees = st === null || st.kind === 'git';
     const counts = st ? `, ${st.changed} changed, ${st.untracked} untracked` : '';
     const dirty = st !== null && st.changed + st.untracked > 0;
     const others = (st?.worktrees ?? []).filter((w) => w.path !== task.repo);
     const running = p.running !== null;
     const current = branch ?? 'HEAD';
     const froms: [string, string][] = [[current, branch ? `${cleanLine(branch, 60)} (current)` : 'the current commit']];
-    if (project.default_branch !== branch) froms.push([project.default_branch, `${cleanLine(project.default_branch, 60)} (default branch)`]);
+    // An empty default branch: the project has none (not a git repo).
+    if (project.default_branch && project.default_branch !== branch) froms.push([project.default_branch, `${cleanLine(project.default_branch, 60)} (default branch)`]);
     const radio = (place: Prep['place'], text: string, disabled = false): HTMLElement =>
       h(
         'label',
@@ -1073,8 +1088,15 @@ export class TaskPanel {
     return h(
       'div',
       { class: 'tp-prep' },
-      radio('current', branch ? `Current checkout: branch ${cleanLine(branch, 60)}${counts}` : `Current checkout${counts}`),
-      radio('new_worktree', 'New worktree'),
+      radio(
+        'current',
+        st?.kind === 'folder'
+          ? 'The folder itself (not a git repo)'
+          : branch
+            ? `Current checkout: branch ${cleanLine(branch, 60)}${st?.kind === 'no_commits' ? ', no commits yet' : ''}${counts}`
+            : `Current checkout${counts}`,
+      ),
+      radio('new_worktree', worktrees ? 'New worktree' : 'New worktree (needs a commit to start from)', !worktrees),
       p.place === 'new_worktree'
         ? h(
             'div',
@@ -1132,13 +1154,15 @@ export class TaskPanel {
     try {
       const status = parseRepoStatus(await invoke('repo_status', { path: repo }));
       const inUse = this.host.store.checkoutInUse(repo, this.host.remote);
+      // Only a repo with commits can make a new worktree.
+      const worktree = inUse && status.kind === 'git';
       next = {
         ...base,
         status,
-        place: inUse ? 'new_worktree' : 'current',
+        place: worktree ? 'new_worktree' : 'current',
         from: status.branch ?? 'HEAD',
         folder: status.worktrees.find((w) => w.path !== repo)?.path ?? '',
-        note: inUse ? 'The checkout is in use, so a new worktree is selected.' : '',
+        note: worktree ? 'The checkout is in use, so a new worktree is selected.' : inUse ? 'The folder is in use by another agent.' : '',
       };
     } catch (e) {
       next = { ...base, note: `Could not read git status: ${cleanLine(errorText(e), 300)}` };

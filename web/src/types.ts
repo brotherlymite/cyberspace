@@ -37,6 +37,8 @@ export const PANE_VOICE_ROLES = ['you', 'agent'] as const;
 export const SECRET_NAMES = ['telegram_token'] as const;
 export const LOGIN_PHASES = ['starting', 'open', 'input', 'done', 'failed'] as const;
 export const TELEGRAM_STATES = ['off', 'unpaired', 'paired', 'error'] as const;
+/** Why a usage read has no windows when that is no failure. */
+export const USAGE_STATES = ['not_installed', 'signed_out'] as const;
 
 export type Lamp = (typeof LAMP_VALUES)[number];
 export type PaneKind = (typeof PANE_KINDS)[number];
@@ -70,6 +72,7 @@ export type PaneVoiceRole = (typeof PANE_VOICE_ROLES)[number];
 export type SecretName = (typeof SECRET_NAMES)[number];
 export type LoginPhase = (typeof LOGIN_PHASES)[number];
 export type TelegramState = (typeof TELEGRAM_STATES)[number];
+export type UsageState = (typeof USAGE_STATES)[number];
 
 /** A pane id: `p` and 1 to 12 digits, no leading zero. Made only by `parsePaneId` in wire.ts. */
 export type PaneId = string & { readonly __brand: 'PaneId' };
@@ -120,6 +123,15 @@ export interface PaneInfo {
   created: number;
   /** The pane's program linked its voice extension: the window may keep an offer ready for it (SPEC 13.8). */
   voice: boolean;
+}
+
+/** A laptop terminal the window keeps between runs: at the next start it opens a new shell in its place (SPEC 8.3). */
+export interface LaptopTerm {
+  id: PaneId;
+  title: string;
+  cwd: string;
+  /** Unix seconds. */
+  created: number;
 }
 
 export interface Snapshot {
@@ -269,6 +281,8 @@ export type ScheduleInfo = ScheduleKind & {
 /** One quota window of a harness (SPEC 11.7). */
 export interface UsageWindowInfo {
   name: string;
+  /** Whose window it is when the harness has several accounts: `anthropic · you@example.com`. Untrusted. */
+  account?: string;
   remaining_percent?: number;
   resets_at?: number;
 }
@@ -277,8 +291,12 @@ export interface UsageReport {
   harness: string;
   read_at: number;
   windows: UsageWindowInfo[];
-  /** Why the last read failed. Untrusted. */
+  /** Signed-in accounts that gave no numbers, named like `UsageWindowInfo.account`. Untrusted. */
+  accounts_without_usage?: string[];
+  /** Why the last read has no windows: a failure, or the words for `state`. Untrusted. */
   error?: string;
+  /** Set when `error` is a plain state, not a failure. */
+  state?: UsageState;
 }
 
 /** What the host knows about itself (`host_info`). */
@@ -774,8 +792,12 @@ export interface SecretFinding {
 export type Preflight = {
   repo: string;
   name: string;
-  default_branch: string;
-  head_commit: string;
+  /** False for a folder that is not a git repo: no branches, no worktrees. */
+  git: boolean;
+  /** The branch the seed is made from; null when there is none. */
+  default_branch: string | null;
+  /** Its tip; null when it has no commits yet, so the seed is empty. */
+  head_commit: string | null;
   existing: ProjectInfo | null;
 } & ({ mode: 'local' } | RemotePreflight);
 
@@ -798,6 +820,13 @@ export type Place =
   | { kind: 'current' }
   | { kind: 'new_worktree'; from: string; slug: string; bringChanges: boolean }
   | { kind: 'existing'; folder: string };
+
+/** The Tauri event `project_progress`: how much of the seed went to the host. */
+export interface ProjectProgress {
+  project: ProjectId;
+  /** Bytes sent so far. */
+  sent: number;
+}
 
 /** The Tauri event `workspace_stage`: progress of `workspace_start`. */
 export interface StageEvent {
@@ -853,6 +882,8 @@ export interface RepoInfo {
   branch: string | null;
   origin: string | null;
   modified: number;
+  /** False for a picked folder that is not a git repo. */
+  git: boolean;
 }
 
 export interface WorktreeInfo {
@@ -862,7 +893,12 @@ export interface WorktreeInfo {
   locked: boolean;
 }
 
+/** What a project folder is: a repo, a repo whose branch has no commits yet, or not a repo. */
+export const FOLDER_KINDS = ['git', 'no_commits', 'folder'] as const;
+export type FolderKind = (typeof FOLDER_KINDS)[number];
+
 export interface RepoStatus {
+  kind: FolderKind;
   branch: string | null;
   changed: number;
   untracked: number;

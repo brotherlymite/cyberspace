@@ -204,18 +204,24 @@ test('cancelling the folder picker differs from saving an empty list', () => {
 });
 
 test('repo scans and repo status parse', () => {
-  const repos = [{ path: '/r/a', name: 'a', branch: null, origin: 'git@x:a', modified: 3 }];
+  const repos = [
+    { path: '/r/a', name: 'a', branch: null, origin: 'git@x:a', modified: 3, git: true },
+    { path: '/r/notes', name: 'notes', branch: null, origin: null, modified: 2, git: false },
+  ];
   assert.deepEqual(parseRepoScan({ repos, unavailable: ['/offline'] }), { repos, unavailable: ['/offline'] });
   refused(() => parseRepoScan({ repos, unavailable: [false] }), /^repo scan\.unavailable\[0\]/);
   const wt = { path: '/r/a-task', branch: 'cd/task', head: 'abc123', locked: false };
-  assert.deepEqual(parseRepoStatus({ branch: 'main', changed: 2, untracked: 0, worktrees: [wt] }), {
+  assert.deepEqual(parseRepoStatus({ kind: 'git', branch: 'main', changed: 2, untracked: 0, worktrees: [wt] }), {
+    kind: 'git',
     branch: 'main',
     changed: 2,
     untracked: 0,
     worktrees: [wt],
   });
-  refused(() => parseRepoStatus({ branch: 'main', changed: -0.5, untracked: 0, worktrees: [] }), /^repo status\.changed/);
-  refused(() => parseRepoStatus({ branch: 'main', changed: 1, untracked: 0, worktrees: [{ ...wt, locked: 1 }] }), /^repo status\.worktrees\[0\]\.locked/);
+  assert.equal(parseRepoStatus({ kind: 'folder', branch: null, changed: 0, untracked: 0, worktrees: [] }).kind, 'folder');
+  refused(() => parseRepoStatus({ kind: 'svn', branch: null, changed: 0, untracked: 0, worktrees: [] }), /^repo status\.kind/);
+  refused(() => parseRepoStatus({ kind: 'git', branch: 'main', changed: -0.5, untracked: 0, worktrees: [] }), /^repo status\.changed/);
+  refused(() => parseRepoStatus({ kind: 'git', branch: 'main', changed: 1, untracked: 0, worktrees: [{ ...wt, locked: 1 }] }), /^repo status\.worktrees\[0\]\.locked/);
 });
 
 test('terminal messages and ids parse', () => {

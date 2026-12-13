@@ -2,15 +2,17 @@
 //! scheduler, and the usage polls, with the schedule commands.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use deck_harness::Manifest;
 use deck_proto::{
     Actor, Event, NoticeLevel, RunOutcome, ScheduleDraft, ScheduleId, ScheduleInfo, ScheduleKind,
-    ScheduleRun, StepMode, TaskId, TaskInfo, UsageReport, ids,
+    ScheduleRun, StepMode, TaskId, TaskInfo, UsageReport, UsageState, ids,
 };
 
 use super::engine::{RETRY_REASON, Start, no_task};
@@ -180,7 +182,7 @@ impl State {
         else {
             return None;
         };
-        let why = schedule::reserve_hit(&s.info.kind, &self.usage_list())?;
+        let why = schedule::reserve_hit(&s.info.kind, &self.usage_list(), now())?;
         Some((s.info.task.clone(), why, reserve_percent))
     }
 
@@ -544,31 +546,60 @@ impl Deckd {
         }
     }
 
-    /// Installed harnesses with a usage command whose last read is 15
-    /// minutes old or more.
+    /// Harnesses with a usage command whose read is due: installed ones
+    /// whose last read is 15 minutes old or more, or said "not installed";
+    /// and ones that are not installed but whose last read does not say so
+    /// yet. Reading those runs nothing: it only puts "not installed" in
+    /// place of an old error or old numbers.
     fn usage_due(&self) -> Vec<String> {
         let loaded = self.harnesses.reload();
         let Ok(registry) = agents::registry(&loaded) else {
             return Vec::new();
         };
-        let path = self.search_path(None);
+        // The look-ups read the disk, so they happen before the lock.
+        let found: Vec<(&str, bool)> = registry
+            .iter()
+            .filter_map(|h| {
+                let program = h.manifest.usage_argv()?.first()?;
+                let path = self.usage_path(&h.manifest);
+                Some((
+                    h.manifest.id.as_str(),
+                    agents::find_program(program, &path).is_some(),
+                ))
+            })
+            .collect();
         let at = now();
         let st = self.lock();
-        registry
-            .iter()
-            .filter(|h| h.manifest.usage_argv().is_some())
-            .filter(|h| {
-                st.usage
-                    .get(&h.manifest.id)
-                    .is_none_or(|u| at - u.read_at >= USAGE_EVERY)
+        found
+            .into_iter()
+            .filter(|&(id, installed)| {
+                let last = st.usage.get(id);
+                let missing = |u: &UsageReport| u.state == Some(UsageState::NotInstalled);
+                if installed {
+                    last.is_none_or(|u| missing(u) || at - u.read_at >= USAGE_EVERY)
+                } else {
+                    last.is_some_and(|u| !missing(u))
+                }
             })
-            .filter(|h| agents::find_program(&h.manifest.binary, &path).is_some())
-            .map(|h| h.manifest.id.clone())
+            .map(|(id, _)| id.to_owned())
             .collect()
+    }
+
+    /// `PATH` for a harness's usage command: the one its panes get.
+    fn usage_path(&self, m: &Manifest) -> OsString {
+        self.search_path(m.env.get("PATH").map(String::as_str))
     }
 
     pub(super) fn usage_refresh(&self, harness: &str) -> Result<UsageReport, String> {
         ids::check_slug("harness", harness, 32).map_err(|e| e.to_string())?;
+        // You may have installed the harness since the login PATH was read.
+        let loaded = self.harnesses.current();
+        if let Ok(m) = agents::manifest(&loaded, harness) {
+            let program = m.usage_argv().and_then(<[String]>::first);
+            if program.is_some_and(|p| agents::find_program(p, &self.usage_path(m)).is_none()) {
+                let _ = self.login.refresh();
+            }
+        }
         self.refresh_usage(harness)
     }
 
@@ -582,7 +613,8 @@ impl Deckd {
         if h.manifest.usage_argv().is_none() {
             return Err(format!("{harness} has no usage command"));
         }
-        let report = usage::read(h, USAGE_TIMEOUT);
+        let path = self.usage_path(&h.manifest);
+        let report = usage::read(&h.manifest, &path, USAGE_TIMEOUT);
         let mut st = self.lock();
         if let Err(e) = st.store.put_usage(&report) {
             self.log
@@ -724,10 +756,13 @@ mod tests {
             read_at,
             windows: vec![UsageWindowInfo {
                 name: "Claude 7 Day".into(),
+                account: None,
                 remaining_percent: Some(left),
                 resets_at: Some(resets_at),
             }],
+            accounts_without_usage: Vec::new(),
             error: None,
+            state: None,
         };
         st.usage.insert("h".into(), report);
     }

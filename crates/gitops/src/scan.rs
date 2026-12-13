@@ -39,6 +39,9 @@ pub struct RepoInfo {
     pub origin: Option<String>,
     /// When `HEAD` last changed, in Unix seconds.
     pub modified: i64,
+    /// True for every repo the scan finds; false for a folder you picked
+    /// that is not a git repo (the app lists those itself).
+    pub git: bool,
 }
 
 /// Finds repos under `roots`, most recent first.
@@ -163,6 +166,7 @@ fn repo_info(path: &Path) -> Option<RepoInfo> {
         branch: branch.map(|b| clean_line(&b, MAX_SHOWN)),
         origin,
         modified,
+        git: true,
     })
 }
 

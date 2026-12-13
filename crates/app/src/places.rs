@@ -15,7 +15,7 @@ use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use deck_gitops::Git;
+use deck_gitops::{Git, GitError};
 use deck_proto::projects::check_branch;
 use deck_proto::{ProjectId, WorkspaceId};
 use serde::de::DeserializeOwned;
@@ -26,10 +26,13 @@ use crate::config;
 /// A project as the laptop knows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectPlace {
-    /// The repo's top folder, without links, as you picked it.
+    /// The repo's top folder, or a folder that is not a git repo, without
+    /// links, as you picked it.
     pub repo: PathBuf,
     /// The branch whose tip seeds the host. Only `refs/heads/<it>` is read.
-    pub default_branch: String,
+    /// `None` for a folder that is not a git repo, or a repo with no branch
+    /// to seed from: its seed is empty.
+    pub default_branch: Option<String>,
 }
 
 /// A workspace as the laptop knows it.
@@ -71,7 +74,9 @@ impl Places {
     }
 
     pub fn save_project(&self, id: &ProjectId, place: &ProjectPlace) -> Result<(), String> {
-        check_branch(&place.default_branch).map_err(|e| e.to_string())?;
+        if let Some(branch) = &place.default_branch {
+            check_branch(branch).map_err(|e| e.to_string())?;
+        }
         self.write("projects", id.as_str(), place)
     }
 
@@ -151,14 +156,45 @@ fn not_home(real: &Path) -> Result<(), String> {
     }
 }
 
-/// A repo you picked: its top folder without links, a work tree its git
-/// knows, never your home folder or one that holds it.
+/// True when `dir` has a `.git` folder or file of its own: the top folder
+/// of a git repo or worktree. Git steps run only in such folders, so a
+/// folder that is not a git repo never reaches a repo around it.
+pub fn has_git(dir: &Path) -> bool {
+    fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_dir() || m.is_file())
+}
+
+/// A project folder you picked, without links, never your home folder or
+/// one that holds it: the top folder of a git repo or of a work tree its
+/// git knows, or a folder that is not a git repo and not inside one.
 pub fn check_repo(repo: &Path) -> Result<PathBuf, String> {
     let real = fs::canonicalize(repo).map_err(|e| format!("{}: {e}", repo.display()))?;
     not_home(&real)?;
-    Git::open(&real)
-        .and_then(|git| git.place(&real))
-        .map_err(|_| format!("{} is not the top folder of a git repo", real.display()))
+    if !real.is_dir() {
+        return Err(format!("{} is not a folder", real.display()));
+    }
+    if has_git(&real) {
+        return Git::open(&real)
+            .and_then(|git| git.place(&real))
+            .map_err(|_| format!("{} is not the top folder of a git repo", real.display()));
+    }
+    if crate::syncmon::hidden_git_folder(&real) {
+        return Err(format!(
+            "{} is a git folder without a work tree (a bare repo); pick a work tree of it",
+            real.display()
+        ));
+    }
+    match Git::open(&real) {
+        Err(GitError::NotRepo { .. }) => Ok(real),
+        Err(e) => Err(e.to_string()),
+        Ok(git) => Err(format!(
+            "{} is inside the git repo {}; pick the repo's top folder",
+            real.display(),
+            git.worktrees()
+                .ok()
+                .and_then(|list| list.into_iter().next())
+                .map_or_else(|| "around it".to_owned(), |w| w.path.display().to_string())
+        )),
+    }
 }
 
 /// The folder the app picks for a workspace the host made while the laptop
@@ -176,8 +212,9 @@ pub fn picked_folder(repo: &Path, ws: &WorkspaceId) -> Result<PathBuf, String> {
 /// removes must be the project's repo, a worktree the laptop's own git
 /// lists for it, or the folder the app picked for workspace `ws`
 /// ([`picked_folder`]); never your home folder or one that holds it. A
-/// missing folder passes only when git still lists it or the app picked it,
-/// so a rebuild can make it again. Returns the folder without links.
+/// project folder that is not a git repo has no worktrees. A missing
+/// folder passes only when git still lists it or the app picked it, so a
+/// rebuild can make it again. Returns the folder without links.
 pub fn check_folder(
     repo: &Path,
     folder: &Path,
@@ -193,7 +230,11 @@ pub fn check_folder(
         return Err(refuse("the path is not absolute"));
     }
     let picked = ws.map(|ws| picked_folder(repo, ws)).transpose()?;
-    let git = Git::open(repo).map_err(|e| refuse(&e.to_string()))?;
+    let git = if has_git(repo) {
+        Some(Git::open(repo).map_err(|e| refuse(&e.to_string()))?)
+    } else {
+        None
+    };
     match fs::canonicalize(folder) {
         Ok(real) => {
             not_home(&real)?;
@@ -203,15 +244,23 @@ pub fn check_folder(
             {
                 return Ok(real);
             }
-            git.place(&real)
-                .map_err(|_| refuse("it is neither the repo nor one of its worktrees"))
+            match &git {
+                Some(git) => git
+                    .place(&real)
+                    .map_err(|_| refuse("it is neither the repo nor one of its worktrees")),
+                None if fs::canonicalize(repo).is_ok_and(|r| r == real) => Ok(real),
+                None => Err(refuse("it is not the project's folder")),
+            }
         }
         Err(_) => {
-            let listed = git
-                .worktrees()
-                .map_err(|e| refuse(&e.to_string()))?
-                .iter()
-                .any(|w| w.path == folder);
+            let listed = match &git {
+                Some(git) => git
+                    .worktrees()
+                    .map_err(|e| refuse(&e.to_string()))?
+                    .iter()
+                    .any(|w| w.path == folder),
+                None => false,
+            };
             if listed || picked.as_deref() == Some(folder) {
                 Ok(folder.to_path_buf())
             } else {
@@ -286,7 +335,28 @@ mod tests {
         }
         fs::create_dir(repo.join("src")).unwrap();
         assert!(check_folder(&repo, &repo.join("src"), Some(&ws)).is_err());
-        assert!(check_repo(&repo.join("src")).is_err(), "not the top folder");
+        let inside = check_repo(&repo.join("src")).unwrap_err();
+        assert!(inside.contains("inside the git repo"), "{inside}");
+    }
+
+    #[test]
+    fn a_folder_that_is_not_a_git_repo_is_its_own_only_place() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let notes = root.join("notes");
+        fs::create_dir_all(notes.join("sub")).unwrap();
+        fs::write(notes.join("a.md"), "a\n").unwrap();
+        let ws = WorkspaceId::new(3);
+
+        assert!(!has_git(&notes));
+        assert_eq!(check_repo(&notes).unwrap(), notes);
+        assert_eq!(check_folder(&notes, &notes, Some(&ws)).unwrap(), notes);
+        let picked = picked_folder(&notes, &ws).unwrap();
+        assert_eq!(check_folder(&notes, &picked, Some(&ws)).unwrap(), picked);
+        for bad in [notes.join("sub"), root.clone(), root.join("notes-wt/ws-4")] {
+            assert!(check_folder(&notes, &bad, Some(&ws)).is_err(), "{bad:?}");
+        }
+        assert!(check_repo(&notes.join("a.md")).is_err(), "a file");
     }
 
     #[test]
@@ -300,7 +370,7 @@ mod tests {
         );
         let project = ProjectPlace {
             repo: PathBuf::from("/Users/me/code/app"),
-            default_branch: "main".into(),
+            default_branch: Some("main".into()),
         };
         places.save_project(&pr, &project).unwrap();
         assert_eq!(places.project(&pr).unwrap(), project);
@@ -309,12 +379,19 @@ mod tests {
                 .save_project(
                     &pr,
                     &ProjectPlace {
-                        default_branch: "-x".into(),
-                        ..project
+                        default_branch: Some("-x".into()),
+                        ..project.clone()
                     }
                 )
                 .is_err()
         );
+        // A record from before, with the branch as a plain string.
+        fs::write(
+            temp.path().join("place/projects/pr-1.json"),
+            r#"{"repo":"/Users/me/code/app","default_branch":"main"}"#,
+        )
+        .unwrap();
+        assert_eq!(places.project(&pr).unwrap(), project);
         let ws = WorkspaceId::new(2);
         let place = WsPlace {
             project: pr,

@@ -178,7 +178,13 @@ impl Deckd {
         }
         p.stage = set.stage;
         p.error = set.error;
-        p.seed_commit = set.seed_commit.or(disk_commit).or(p.seed_commit);
+        // A seed on this host knows its own commit; one made from no
+        // commit has none, whatever an older seed had.
+        p.seed_commit = if has_seed {
+            set.seed_commit.or(disk_commit)
+        } else {
+            set.seed_commit.or(p.seed_commit)
+        };
         if let Some(list) = set.ecosystems {
             p.ecosystems = list;
         }

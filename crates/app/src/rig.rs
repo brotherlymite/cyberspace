@@ -669,8 +669,9 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
         panic!("expected a VPS survey");
     };
     assert_eq!(survey.stays_home.secrets, [".env"]);
-    let project = projects::setup(&ctx, &repo, "shop", &preflight.default_branch).unwrap();
-    let err = projects::setup(&ctx, &repo, "shop", "main").unwrap_err();
+    let project =
+        projects::setup(&ctx, &repo, "shop", preflight.default_branch.as_deref()).unwrap();
+    let err = projects::setup(&ctx, &repo, "shop", Some("main")).unwrap_err();
     assert!(
         err.contains("is running"),
         "a second runner is refused: {err}"
@@ -682,10 +683,8 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
         "shop\n"
     );
     assert!(!seed.join(".env").exists(), "the seed holds no secret");
-    assert_eq!(
-        project.seed_commit.as_deref(),
-        Some(preflight.head_commit.as_str())
-    );
+    assert_eq!(project.seed_commit, preflight.head_commit);
+    assert!(project.seed_commit.is_some());
 
     // A missing sync tool must not create a worktree or a VPS workspace.
     let no_sync = Ctx {
@@ -841,4 +840,157 @@ fn a_remote_project_seeds_and_its_workspace_syncs_both_ways() {
 
     projects::remove(&ctx, &project.id).unwrap();
     assert!(!seed.exists(), "the seed is gone");
+}
+
+/// Stops a seed at its first progress report, as Cancel in the window does.
+struct CancelOnProgress(work::Stop);
+
+impl Events for CancelOnProgress {
+    fn emit(&self, name: &str, _payload: serde_json::Value) {
+        if name == "project_progress" {
+            self.0.stop();
+        }
+    }
+}
+
+/// Wait until the host's `deck seed-unpack` of a cut stream has ended and
+/// taken its half-unpacked copy away.
+fn wait_unpacked(project_dir: &Path) {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let staging = std::fs::read_dir(project_dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(".seed-"))
+                .count()
+        });
+        if staging == 0 {
+            return;
+        }
+        assert!(
+            Instant::now() < end,
+            "a half-unpacked seed stays on the host"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+#[ignore = "needs /usr/sbin/sshd; run with --ignored"]
+fn seeds_from_no_commit_and_a_cancelled_seed_over_a_real_sshd() {
+    use crate::places::ProjectPlace;
+    use crate::work::Stop;
+
+    let rig = Rig::start();
+    let target = rig.target();
+    let deck =
+        RemotePath::parse(&rig.path("home/cyberspace/bin/deck").display().to_string()).unwrap();
+    let platform = host::platform(&target).unwrap();
+    let binary = host::pick_binary(platform, Platform::laptop(), Path::new("/nowhere"), || {
+        Ok(built_deck())
+    })
+    .unwrap();
+    host::install_deck(&target, &deck, platform, &binary).unwrap();
+    let remote = Remote {
+        target,
+        deck,
+        sync_host: Ok(ALIAS.to_owned()),
+    };
+    let id = ProjectId::new(1);
+    let project_dir = rig.path("home/cyberspace/projects/pr-1");
+    let seed_dir = project_dir.join("seed");
+    let commit_file = project_dir.join("seed.commit");
+    // With `cancel`, the seed is cancelled at its first progress report.
+    let seed = |place: &ProjectPlace, cancel: bool| {
+        let stop = Stop::default();
+        let events: Arc<dyn Events> = if cancel {
+            Arc::new(CancelOnProgress(stop.clone()))
+        } else {
+            Arc::new(work::testing::Quiet)
+        };
+        let ctx = Ctx {
+            link: work::testing::link(),
+            at: Where::Remote(remote.clone()),
+            mutagen: Err("not needed for a seed".into()),
+            places: Places::new(rig.path("laptop/app")),
+            sync_rules: Vec::new(),
+            events,
+            shared: Arc::new(Shared::default()),
+        };
+        let policy = ctx.policy(&place.repo, &place.repo).unwrap();
+        projects::seed(&ctx, &remote, &id, place, &policy, &stop)
+    };
+    let cancelled = |place: &ProjectPlace| {
+        let started = Instant::now();
+        let err = seed(place, true).unwrap_err();
+        assert!(err.contains("cancelled"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(20));
+        wait_unpacked(&project_dir);
+    };
+
+    // A repo with a large file, so the seed takes many writes.
+    let big = rig.path("code/big");
+    std::fs::create_dir_all(&big).unwrap();
+    let big = std::fs::canonicalize(big).unwrap();
+    git(&big, &["init", "-q"]);
+    let data: Vec<u8> = (0..16u32 << 20).map(|i| (i % 251) as u8).collect();
+    std::fs::write(big.join("big.bin"), &data).unwrap();
+    std::fs::write(big.join("small.txt"), "small\n").unwrap();
+    git(&big, &["add", "big.bin", "small.txt"]);
+    git(&big, &["commit", "-q", "-m", "first"]);
+    let place = ProjectPlace {
+        repo: big.clone(),
+        default_branch: Some("main".into()),
+    };
+
+    // Cancel before any seed: nothing counts as a seed on the host.
+    cancelled(&place);
+    assert!(!seed_dir.exists() && !commit_file.exists());
+
+    // Retry seeds it whole.
+    let first = seed(&place, false).unwrap().expect("a commit");
+    assert_eq!(std::fs::read(seed_dir.join("big.bin")).unwrap(), data);
+    assert_eq!(
+        std::fs::read_to_string(&commit_file).unwrap(),
+        format!("{first}\n")
+    );
+
+    // A cancelled refresh keeps the old seed and its commit.
+    std::fs::write(big.join("small.txt"), "changed\n").unwrap();
+    git(&big, &["commit", "-q", "-am", "second"]);
+    cancelled(&place);
+    assert_eq!(
+        std::fs::read_to_string(seed_dir.join("small.txt")).unwrap(),
+        "small\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&commit_file).unwrap(),
+        format!("{first}\n")
+    );
+
+    // A repo with no commits yet, and a folder that is not a git repo,
+    // seed an empty folder with no commit.
+    let fresh = rig.path("code/fresh");
+    std::fs::create_dir_all(&fresh).unwrap();
+    let fresh = std::fs::canonicalize(fresh).unwrap();
+    git(&fresh, &["init", "-q"]);
+    std::fs::write(fresh.join("a.txt"), "a\n").unwrap();
+    let notes = rig.path("code/notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let notes = std::fs::canonicalize(notes).unwrap();
+    std::fs::write(notes.join("todo.md"), "- x\n").unwrap();
+    for place in [
+        ProjectPlace {
+            repo: fresh,
+            default_branch: Some("main".into()),
+        },
+        ProjectPlace {
+            repo: notes,
+            default_branch: None,
+        },
+    ] {
+        assert_eq!(seed(&place, false).unwrap(), None, "{place:?}");
+        assert_eq!(std::fs::read_dir(&seed_dir).unwrap().count(), 0);
+        assert!(!commit_file.exists());
+    }
 }

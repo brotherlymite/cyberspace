@@ -522,6 +522,7 @@ export class TasksScreen {
         h('span', { class: 'card-id', text: task.id }),
         bits.length ? h('span', { class: 'card-bits', text: bits.join(' · ') }) : null,
       ),
+      labelRow(task.labels),
     );
     el.addEventListener('pointerdown', (e) => this.press(task, el, e));
     el.addEventListener('keydown', (e) => {
@@ -592,4 +593,20 @@ export class TasksScreen {
 
 function now(): number {
   return Math.floor(Date.now() / 1000);
+}
+
+/** The most labels a card shows; the rest is a count. */
+const CARD_LABELS = 4;
+
+/** A task's labels under its status line, or nothing when it has none. */
+function labelRow(labels: readonly string[]): HTMLElement | null {
+  if (labels.length === 0) return null;
+  const shown = labels.slice(0, CARD_LABELS).map((l) => cleanLine(l, 32));
+  const more = labels.length - shown.length;
+  return h(
+    'div',
+    { class: 'card-labels', attrs: { title: labels.map((l) => `#${cleanLine(l, 32)}`).join(' ') } },
+    shown.map((l) => h('span', { class: 'card-label', text: `#${l}` })),
+    more > 0 ? h('span', { class: 'card-label is-more', text: `+${more}` }) : null,
+  );
 }

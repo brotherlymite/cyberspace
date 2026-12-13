@@ -8,7 +8,7 @@ import { END_CALL_TITLE, askWords } from './panevoicedata.ts';
 import type { TileVoice } from './panevoice.ts';
 import type { Cell } from './sizing.ts';
 import { lampWord, paneEnded } from './store.ts';
-import { LiveTerm, type AttachEnd } from './term.ts';
+import { LiveTerm, type AttachEnd, type TermSource } from './term.ts';
 import { cleanLine, tildify } from './text.ts';
 import { moreButton, type MenuItem } from './ui.ts';
 import type { TileBox } from './layout.ts';
@@ -44,6 +44,8 @@ export interface TileHost {
   openTask(id: TaskId): void;
   /** A laptop terminal ended, or never started (`error`): its tile goes. */
   closeLocal(id: PaneId, error?: string): void;
+  /** True for a laptop terminal the window brought back from its last run. */
+  restoredLocal(id: PaneId): boolean;
   typed(id: PaneId): void;
   startDrag(id: PaneId, e: PointerEvent): void;
   /** A message from the app core did not parse and was dropped. */
@@ -109,7 +111,9 @@ export class TileView {
   private attach(cellAt12: Cell): void {
     const termHost = h('div', { class: 'term' });
     this.body.replaceChildren(termHost);
-    this.live = new LiveTerm(isLocalPane(this.pane.id) ? { kind: 'local' } : { kind: 'pane', pane: this.pane.id }, termHost, cellAt12, {
+    const id = this.pane.id;
+    const source: TermSource = isLocalPane(id) ? { kind: 'local', restored: this.host.restoredLocal(id) } : { kind: 'pane', pane: id };
+    this.live = new LiveTerm(source, termHost, cellAt12, {
       onInput: () => this.host.typed(this.pane.id),
       onEnd: (reason) => {
         if (isLocalPane(this.pane.id)) {
@@ -182,7 +186,7 @@ export class TileView {
       task
         ? h('button', { class: 'tile-task', text: task, title: 'Open the task', attrs: { type: 'button' }, on: { click: () => this.host.openTask(task) } })
         : null,
-      local ? h('span', { class: 'badge', text: this.host.remote ? 'laptop' : 'window only', title: 'A terminal on this laptop; it ends with the window' }) : null,
+      local ? h('span', { class: 'badge', text: 'laptop', title: LAPTOP_BADGE_TITLE }) : null,
       ...actions,
       moreButton('Tile actions', () => this.menu(ended), 'tile-btn more-btn'),
     );
@@ -244,6 +248,10 @@ export class TileView {
     this.el.remove();
   }
 }
+
+/** What a laptop terminal's badge says when you point at it (SPEC 8.3). */
+const LAPTOP_BADGE_TITLE =
+  'A shell on this laptop, run by the app. Quitting the app ends it; at the next start the tile opens a new shell in the same folder. Close the tile to remove it.';
 
 /** A text button for the state of the pane, in the header. */
 function action(text: string, title: string, click: () => void, disabled = false): HTMLButtonElement {

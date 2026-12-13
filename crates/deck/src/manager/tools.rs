@@ -10,7 +10,7 @@ use deck_proto::text::{clean_line, clean_paste};
 use deck_proto::{
     Actor, Captured, ClientKind, MAX_PASTE, PaneId, PaneInfo, Request, ScheduleDraft, ScheduleId,
     ScheduleInfo, ScheduleKind, Snapshot, TaskDraft, TaskId, TaskInfo, TaskPatch, TaskStatus,
-    UsageReport, WorkspaceInfo,
+    UsageReport, UsageWindowInfo, WorkspaceInfo,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -558,26 +558,46 @@ pub fn pane_line(p: &PaneInfo) -> String {
     line
 }
 
+/// One harness's usage on one line: the windows of each account after its
+/// name in brackets.
 fn usage_line(u: &UsageReport) -> String {
     if let Some(e) = &u.error {
-        return format!("{}: cannot read usage: {}", u.harness, clean_line(e, 120));
+        // A plain state (not installed, signed out) says it all.
+        let why = if u.state.is_some() {
+            ""
+        } else {
+            "cannot read usage: "
+        };
+        return format!("{}: {why}{}", u.harness, clean_line(e, 120));
     }
     let at = now();
-    let windows: Vec<String> = u
+    let window = |w: &UsageWindowInfo| {
+        let left = w
+            .remaining_percent
+            .map_or_else(|| "unknown".to_owned(), |p| format!("{p} % left"));
+        let reset = w
+            .resets_at
+            .map(|r| format!(", resets in {}", span(r - at)))
+            .unwrap_or_default();
+        format!("{} {left}{reset}", clean_line(&w.name, 40))
+    };
+    let mut parts: Vec<String> = u
         .windows
-        .iter()
-        .map(|w| {
-            let left = w
-                .remaining_percent
-                .map_or_else(|| "unknown".to_owned(), |p| format!("{p} % left"));
-            let reset = w
-                .resets_at
-                .map(|r| format!(", resets in {}", span(r - at)))
-                .unwrap_or_default();
-            format!("{} {left}{reset}", clean_line(&w.name, 40))
+        .chunk_by(|a, b| a.account == b.account)
+        .map(|group| {
+            let windows = group.iter().map(window).collect::<Vec<_>>().join("; ");
+            match group.first().and_then(|w| w.account.as_deref()) {
+                Some(account) => format!("[{}] {windows}", clean_line(account, 80)),
+                None => windows,
+            }
         })
         .collect();
-    format!("{}: {}", u.harness, windows.join("; "))
+    parts.extend(
+        u.accounts_without_usage
+            .iter()
+            .map(|a| format!("[{}] no usage numbers", clean_line(a, 80))),
+    );
+    format!("{}: {}", u.harness, parts.join("; "))
 }
 
 fn sync_line(w: &WorkspaceInfo) -> String {

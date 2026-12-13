@@ -75,9 +75,13 @@ export type AttachEnd = { code: number | null } | { error: string };
 /**
  * What a terminal shows: a pane, a fixed command run over ssh on the host in
  * the settings (where you can type a sudo password), or a login shell on this
- * laptop that lives as long as the window.
+ * laptop that lives as long as the app. `restored`: the window brought the
+ * terminal back from its last run, so the shell is a new one.
  */
-export type TermSource = { kind: 'pane'; pane: PaneId } | { kind: 'host'; preset: HostPreset } | { kind: 'local' };
+export type TermSource = { kind: 'pane'; pane: PaneId } | { kind: 'host'; preset: HostPreset } | { kind: 'local'; restored: boolean };
+
+/** The first line of a laptop terminal the window brought back from its last run. */
+const RESTORED_NOTE = '\x1b[2mThis is a new shell. The one before it ended when the app closed.\x1b[0m\r\n';
 
 export interface LiveTermEvents {
   /** You typed into the terminal. */
@@ -124,6 +128,7 @@ export class LiveTerm {
       drawBoldTextInBrightColors: false,
     });
     this.term.open(host);
+    if (source.kind === 'local' && source.restored) this.term.write(RESTORED_NOTE);
     this.layout();
     this.term.onData((d) => this.send(d));
     // onBinary holds one byte per character (mouse reports outside UTF-8).

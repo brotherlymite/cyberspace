@@ -47,8 +47,9 @@ rules = "screens/agy.toml"
 patterns = ["quota exceeded", "usage limit", "rate limit"] # unverified (spike S7)
 
 [usage]
+# unverified (spike S4): the command and every pointer below. Output that
+# is not JSON, or has no list at `items`, shows as a usage error.
 command = ["agy", "usage", "--json"]
-# unverified (spike S4): every pointer below.
 items = "/quotas"
 name = "/model_group"
 remaining_percent = "/remaining_percent"

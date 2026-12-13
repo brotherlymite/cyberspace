@@ -292,7 +292,7 @@ export class SettingsScreen {
     const states = stepStates(this.facts());
     // On this laptop the deck installs nothing, so there is nothing to do here.
     const left = remote ? SETUP_STEPS.filter((s) => states[s] === 'todo' || states[s] === 'warn').length : 0;
-    const known = this.host.linked || this.report() !== null;
+    const known = this.onHost() || this.report() !== null;
     byId('name-set-deck').textContent = remote ? 'VPS' : 'This laptop';
     const deck: { dot: DotState; text: string } = !known ? { dot: 'off', text: '' } : left ? { dot: 'todo', text: `${left} to do` } : { dot: 'ok', text: 'Ready' };
     for (const [tab, s] of [
@@ -475,6 +475,20 @@ export class SettingsScreen {
     return f.host !== null && sameForm(f, this.savedForm());
   }
 
+  /**
+   * The link reaches the deck this form points to. In VPS mode before the
+   * host is saved and linked, the link still goes to this laptop's deck, so
+   * its tools and versions say nothing about the VPS.
+   */
+  private onHost(): boolean {
+    const info = this.host.info;
+    if (!this.host.linked || !info) return false;
+    if (this.mode() === 'local') return info.mode === 'local';
+    // Saving restarts the link and reads the app info again, so a remote
+    // link with the form as saved is the link to this host.
+    return info.mode === 'remote' && this.hostSaved();
+  }
+
   /** The last test, when it ran with the host fields as they are now. */
   private report(): HostReport | null {
     return this.test && sameForm(this.test.form, this.form()) ? this.test.report : null;
@@ -495,8 +509,8 @@ export class SettingsScreen {
       report,
       appVersion: this.host.info?.version ?? null,
       service: this.linger !== null || (report?.ok === true && report.service),
-      linked: this.host.linked,
-      tools: this.tools,
+      linked: this.onHost(),
+      tools: this.onHost() ? this.tools : null,
     };
   }
 
@@ -964,7 +978,7 @@ export class SettingsScreen {
     if (!facts.remote) return;
     const states = stepStates(facts);
     const next = nextStep(states);
-    const groups = this.tools ? groupTools(this.tools) : null;
+    const groups = facts.tools ? groupTools(facts.tools) : null;
     this.stepsHead.textContent = 'VPS setup';
     fill(
       this.steps,
@@ -1016,8 +1030,9 @@ export class SettingsScreen {
 
   /** Why the tool lists are not here yet. */
   private toolsWaiting(): string {
-    if (this.toolsError) return this.toolsError;
-    return this.host.linked ? 'Reading…' : 'Once deckd runs';
+    if (this.onHost()) return this.toolsError || 'Reading…';
+    if (this.mode() === 'remote') return this.hostSaved() ? 'Once the deck on the VPS runs' : 'Save the host first';
+    return 'Once deckd runs';
   }
 
   private basicsView(state: StepState, groups: ToolGroups | null, facts: SetupFacts): StepView {
@@ -1228,9 +1243,9 @@ export class SettingsScreen {
     const remote = this.mode() === 'remote';
     const items = this.sweep;
     const total = items?.reduce((n, i) => n + i.bytes, 0) ?? 0;
-    const cleanHead = !this.host.linked || items === null ? 'Clean up' : items.length ? `Clean up · ${sizeText(total)}` : 'Clean up · nothing to free';
+    const cleanHead = !this.onHost() || items === null ? 'Clean up' : items.length ? `Clean up · ${sizeText(total)}` : 'Clean up · nothing to free';
     // On this laptop, Clean up shows only when it found something to free.
-    const clean = remote || (items !== null && items.length > 0);
+    const clean = remote || (this.onHost() && items !== null && items.length > 0);
     const saved = this.backups?.length ?? 0;
     fill(
       this.maint,
@@ -1313,10 +1328,10 @@ export class SettingsScreen {
 
   private cleanBody(): Child[] {
     const items = this.sweep;
-    if (!this.host.linked || items === null) {
+    if (!this.onHost() || items === null) {
       return [
-        this.sweepError ? h('p', { class: 'tp-error', text: this.sweepError }) : null,
-        h('p', { class: 'set-hint', text: this.host.linked ? 'Reading…' : 'Once deckd runs.' }),
+        this.onHost() && this.sweepError ? h('p', { class: 'tp-error', text: this.sweepError }) : null,
+        h('p', { class: 'set-hint', text: this.onHost() ? 'Reading…' : this.mode() === 'remote' ? 'Once the deck on the VPS runs.' : 'Once deckd runs.' }),
       ];
     }
     const picked = items.filter((i) => this.picked.has(i.path));

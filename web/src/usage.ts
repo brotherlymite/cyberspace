@@ -1,5 +1,7 @@
 // The usage panel on the Schedules tab (SPEC 11.7): the quota windows of each
 // harness with a usage command, how much is left and when each one resets.
+// A harness signed in to several accounts shows each account's windows under
+// its name.
 
 import { deckCall, errorText } from './bridge.ts';
 import { fill, h } from './dom.ts';
@@ -71,11 +73,32 @@ export class UsagePanel {
           on: { click: () => void this.refreshOne(r.harness) },
         }),
       ),
-      r.error ? h('p', { class: 'usage-error', text: cleanLine(r.error, 300) }) : null,
+      // "Not installed" and "signed out" are states to know about, not failures.
+      r.error ? h('p', { class: r.state ? 'usage-note' : 'usage-error', text: cleanLine(r.error, 300) }) : null,
       failed ? h('p', { class: 'usage-error', text: failed }) : null,
-      r.windows.length === 0 && !r.error ? h('p', { class: 'usage-none', text: 'The last read had no quota windows.' }) : null,
-      r.windows.map((w) => this.window(w, now)),
+      r.windows.length === 0 && !r.error && !r.accounts_without_usage
+        ? h('p', { class: 'usage-none', text: 'The last read had no quota windows.' })
+        : null,
+      this.accounts(r, now),
     );
+  }
+
+  /** The windows, each account's under its name, then the accounts that gave no numbers. */
+  private accounts(r: UsageReport, now: number): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    r.windows.forEach((w, i) => {
+      if (w.account !== undefined && w.account !== r.windows[i - 1]?.account) out.push(this.account(w.account));
+      out.push(this.window(w, now));
+    });
+    for (const a of r.accounts_without_usage ?? []) {
+      out.push(this.account(a), h('p', { class: 'usage-note', text: 'No usage numbers came back for this account.' }));
+    }
+    return out;
+  }
+
+  private account(name: string): HTMLElement {
+    const text = cleanLine(name, 120);
+    return h('div', { class: 'usage-account', text, title: text });
   }
 
   private window(w: UsageWindowInfo, now: number): HTMLElement {

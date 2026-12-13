@@ -286,6 +286,60 @@ fn bad_branch_and_base_are_refused() {
 }
 
 #[test]
+fn a_repo_with_no_commits_reads_but_refuses_a_new_worktree() {
+    let (_temp, root) = temp_root();
+    let repo = root.join("fresh");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("staged.txt"), "s\n").unwrap();
+    fs::write(repo.join("new.txt"), "n\n").unwrap();
+    git(&repo, &["add", "staged.txt"]);
+    let git_repo = Git::open(&repo).unwrap();
+
+    assert_eq!(git_repo.current_branch().unwrap().as_deref(), Some("main"));
+    assert_eq!(git_repo.head_commit().unwrap(), None);
+    assert_eq!(git_repo.find_commit("refs/heads/main").unwrap(), None);
+    assert!(matches!(
+        git_repo.find_commit("-x"),
+        Err(GitError::BadBase(_))
+    ));
+    let status = git_repo.status_summary().unwrap();
+    assert_eq!((status.changed, status.untracked), (1, 1));
+    let worktrees = git_repo.worktrees().unwrap();
+    assert_eq!(worktrees.len(), 1);
+    assert_eq!(worktrees[0].branch.as_deref(), Some("main"));
+
+    // A new branch needs a commit to start from, so nothing is made.
+    for base in [None, Some("main"), Some("HEAD"), Some("refs/heads/main")] {
+        let req = NewWorktree {
+            base: base.map(str::to_owned),
+            ..task("Fix")
+        };
+        let err = git_repo.create_worktree(&req).unwrap_err();
+        assert!(matches!(err, GitError::NoCommits), "{base:?}: {err}");
+    }
+    let err = git_repo
+        .create_worktree(&NewWorktree {
+            base: Some("other".to_owned()),
+            ..task("Fix")
+        })
+        .unwrap_err();
+    assert!(matches!(err, GitError::BadBase(_)), "{err}");
+    assert!(!root.join("fresh-wt").exists());
+    assert_eq!(git(&repo, &["branch", "--list"]), "");
+
+    // A snapshot still keeps the work, and the branch gets no commit.
+    let snap = git_repo
+        .snapshot(&repo, "ws-1")
+        .unwrap()
+        .expect("a snapshot");
+    let show = |path: &str| git(&repo, &["show", &format!("{snap}:{path}")]);
+    assert_eq!(show("staged.txt"), "s\n");
+    assert_eq!(show("new.txt"), "n\n");
+    assert_eq!(git_repo.find_commit("refs/heads/main").unwrap(), None);
+}
+
+#[test]
 fn commit_resolves_branches_tags_and_ids() {
     let (_temp, root) = temp_root();
     let repo = new_repo(&root.join("app"));

@@ -92,9 +92,11 @@ enum Cmd {
         /// The project id, for example pr-3.
         #[arg(long)]
         project: String,
-        /// The commit the seed was made from.
+        /// The commit the seed was made from. Left out for a seed made
+        /// from no commit (a repo with no commits yet, or a folder that is
+        /// not a git repo).
         #[arg(long)]
-        commit: String,
+        commit: Option<String>,
     },
     /// Tasks: list, show, add, note, move (SPEC 14.6).
     #[command(subcommand)]
@@ -210,7 +212,7 @@ fn main() -> ExitCode {
         Cmd::Doctor { json } => doctor::run(json),
         Cmd::Stop => attach::stop(),
         Cmd::HostMode { mode } => host_mode(mode),
-        Cmd::SeedUnpack { project, commit } => work::seed_unpack(&project, &commit),
+        Cmd::SeedUnpack { project, commit } => work::seed_unpack(&project, commit.as_deref()),
         Cmd::Task(cmd) => cli::task(cmd),
         Cmd::Schedule(cmd) => cli::schedule(cmd),
         Cmd::Usage { json } => cli::usage(json),

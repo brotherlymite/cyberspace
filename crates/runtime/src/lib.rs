@@ -271,10 +271,34 @@ impl Tmux {
     }
 
     /// Start the server when it does not run, and set the deck's options.
+    /// It stays up while it holds no session.
     pub fn ensure_server(&self) -> Result<(), TmuxError> {
-        let args = options_args(false);
+        let args = options_args(true);
         self.run("start-server", &args)?;
         Ok(())
+    }
+
+    /// True when the server runs. This never starts it.
+    pub fn running(&self) -> bool {
+        self.command()
+            .args(["show-options", "-s", "exit-empty"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    /// Let the server exit once its last session closes. A server that
+    /// does not run stays down.
+    pub fn exit_when_empty(&self) -> Result<(), TmuxError> {
+        let out = self
+            .command()
+            .args(["set-option", "-s", "exit-empty", "on"])
+            .output()?;
+        if !out.status.success() && no_server(&String::from_utf8_lossy(&out.stderr)) {
+            return Ok(());
+        }
+        check("set-option", out).map(drop)
     }
 
     /// Start a detached session `name` that runs `argv` in `cwd`, and
@@ -306,7 +330,10 @@ impl Tmux {
             .map(|(k, v)| escape(&format!("{k}={v}")).into_owned())
             .collect();
 
-        let mut args = options_args(self.generation.is_some());
+        // A Mac app server keeps the `exit-empty` it has: `deck attach`
+        // starts it kept up while empty, and it exits when empty once new
+        // panes go elsewhere. One this call starts exits with its last pane.
+        let mut args = options_args(self.generation.is_none());
         args.extend([
             ";",
             "new-session",
@@ -530,10 +557,13 @@ fn find_tmux() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tmux"))
 }
 
-fn options_args<'a>(exit_empty: bool) -> Vec<&'a str> {
-    // A Mac server can go away with its last pane. Other servers stay up.
-    let empty = if exit_empty { "on" } else { "off" };
-    let mut args = vec!["start-server", ";", "set-option", "-s", "exit-empty", empty];
+/// `start-server` and the deck's options. `keep_up` also keeps the server
+/// up while it holds no session; else `exit-empty` stays as the server has it.
+fn options_args<'a>(keep_up: bool) -> Vec<&'a str> {
+    let mut args = vec!["start-server"];
+    if keep_up {
+        args.extend([";", "set-option", "-s", "exit-empty", "off"]);
+    }
     for &(scope, name, value) in OPTIONS {
         args.extend([";", "set-option", scope, name, value]);
     }

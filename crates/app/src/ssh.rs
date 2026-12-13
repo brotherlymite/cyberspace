@@ -6,6 +6,7 @@
 use std::fs::{DirBuilder, File, Permissions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,6 +16,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use deck_proto::text::{clean_line, shell_join};
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
+
+use crate::work::Stop;
+
+/// How often a feeding ssh call looks whether it should stop.
+const STOP_CHECK: Duration = Duration::from_millis(100);
 
 /// Options in front of `ControlPath`. Options on the command line win over
 /// your ssh config, so these always hold.
@@ -582,15 +590,20 @@ fn collect(rx: Option<mpsc::Receiver<Vec<u8>>>) -> String {
 }
 
 /// Run one ssh call whose stdin `feed` writes on this thread, while helper
-/// threads keep its stdout and stderr. ssh is stopped after `limit`.
-/// Returns what ssh left and what `feed` returned; a failed write usually
-/// means the remote command ended early, and its exit code says why.
+/// threads keep its stdout and stderr. ssh runs in a process group of its
+/// own, which is killed after `limit` or as soon as `stop` is asked: a
+/// write to its stdin then fails, which ends `feed`, and the remote command
+/// reads the end of its input. Returns what ssh left and what `feed`
+/// returned; a failed write usually means the remote command ended early,
+/// and its exit code says why.
 pub fn run_feeding<T>(
     mut command: Command,
     limit: Duration,
+    stop: &Stop,
     feed: impl FnOnce(&mut ChildStdin) -> Result<T, String>,
 ) -> Result<(Ran, Result<T, String>), String> {
     let mut child = command
+        .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -606,17 +619,26 @@ pub fn run_feeding<T>(
     let child = Arc::new(Mutex::new(child));
     let timed_out = Arc::new(AtomicBool::new(false));
     let (done, wait) = mpsc::channel::<()>();
-    let (watched, flag) = (Arc::clone(&child), Arc::clone(&timed_out));
-    thread::Builder::new()
+    let (watched, flag, asked) = (Arc::clone(&child), Arc::clone(&timed_out), stop.clone());
+    let end = Instant::now() + limit;
+    let watcher = thread::Builder::new()
         .name("ssh-limit".into())
         .spawn(move || {
-            if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
-                flag.store(true, Ordering::SeqCst);
-                // Killing an exited child fails harmlessly.
-                let _ = crate::lock(&watched).kill();
+            while wait.recv_timeout(STOP_CHECK) == Err(RecvTimeoutError::Timeout) {
+                let late = Instant::now() >= end;
+                if late || asked.stopped() {
+                    flag.store(late, Ordering::SeqCst);
+                    kill_group(&mut crate::lock(&watched));
+                    return;
+                }
             }
-        })
-        .map_err(|e| format!("could not start a thread: {e}"))?;
+        });
+    if let Err(e) = watcher {
+        let mut child = crate::lock(&child);
+        kill_group(&mut child);
+        let _ = child.wait();
+        return Err(format!("could not start a thread: {e}"));
+    }
     let fed = feed(&mut stdin);
     // Closing stdin tells the remote command that the input ended.
     drop(stdin);
@@ -638,6 +660,23 @@ pub fn run_feeding<T>(
         stderr: collect(err),
     };
     Ok((ran, fed))
+}
+
+/// Kill `child` and the rest of its process group. Only while it has not
+/// ended: once it is waited for, its group id may belong to others.
+fn kill_group(child: &mut Child) {
+    if !matches!(child.try_wait(), Ok(None)) {
+        return;
+    }
+    match i32::try_from(child.id()) {
+        Ok(pid) => {
+            // It ended in the meantime when this fails; nothing to do then.
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        Err(_) => {
+            let _ = child.kill();
+        }
+    }
 }
 
 /// Read a pipe to its end on a thread and keep the first [`MAX_OUTPUT`] bytes.
@@ -954,6 +993,55 @@ mod tests {
         slow.arg("30");
         let err = run(slow, Input::Nothing, false, Duration::from_millis(200)).unwrap_err();
         assert!(err.contains("did not finish"), "{err}");
+    }
+
+    /// A remote command that never reads its input (as a stuck seed) and
+    /// the helper it started end at once when the feed is stopped, and the
+    /// feed's blocked write fails instead of hanging.
+    #[test]
+    fn a_stopped_feed_kills_the_whole_group_and_frees_the_writer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pid_file = tmp.path().join("helper.pid");
+        let mut stuck = Command::new("/bin/sh");
+        stuck
+            .args([
+                "-c",
+                "sleep 60 & echo $! > \"$1.tmp\"; mv \"$1.tmp\" \"$1\"; wait",
+            ])
+            .arg("sh")
+            .arg(&pid_file);
+        let stop = Stop::default();
+        let (asked, watched) = (stop.clone(), pid_file.clone());
+        let stopper = thread::spawn(move || {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !watched.is_file() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(20));
+            }
+            asked.stop();
+        });
+        let started = Instant::now();
+        let (ran, fed) = run_feeding::<()>(stuck, Duration::from_secs(60), &stop, |stdin| {
+            let block = [0u8; 64 * 1024];
+            loop {
+                stdin.write_all(&block).map_err(|e| e.to_string())?;
+            }
+        })
+        .unwrap();
+        stopper.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert_eq!(ran.code, None, "ended by a signal");
+        assert!(fed.is_err());
+        let helper: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        // Its new parent reaps it soon after the kill.
+        let end = Instant::now() + Duration::from_secs(5);
+        while nix::sys::signal::kill(Pid::from_raw(helper), None).is_ok() {
+            assert!(Instant::now() < end, "the helper {helper} still runs");
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

@@ -401,7 +401,12 @@ fn branch_switch(place: &WsPlace) -> Option<(String, String)> {
     (now != *want).then(|| (clean_line(want, 100), clean_line(&now, 100)))
 }
 
+/// A safety snapshot of the laptop folder, when it is a git repo: a
+/// folder that is not one has no git to keep it in.
 fn snapshot(laptop: &Path, ws: &WorkspaceId) -> Result<(), String> {
+    if !crate::places::has_git(laptop) {
+        return Ok(());
+    }
     let git = Git::open(laptop).map_err(|e| e.to_string())?;
     git.snapshot(laptop, ws.as_str())
         .map_err(|e| e.to_string())?;
@@ -413,7 +418,7 @@ fn snapshot(laptop: &Path, ws: &WorkspaceId) -> Result<(), String> {
 /// A folder that looks like a git repo's own folder (`HEAD`, `objects/`,
 /// `refs/`) under another name. Your git would take it as a repo, and its
 /// `config` can name programs that run.
-fn hidden_git_folder(dir: &Path) -> bool {
+pub(crate) fn hidden_git_folder(dir: &Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
 }
 
@@ -902,10 +907,14 @@ pub fn rebuild_sync(ctx: &Ctx, id: &WorkspaceId, folder: &str) -> Result<SyncRep
         Side::Beta
     };
     place.laptop = laptop;
-    place.branch = Git::open(&place.laptop)
-        .and_then(|g| g.current_branch())
-        .ok()
-        .flatten();
+    place.branch = if crate::places::has_git(&place.laptop) {
+        Git::open(&place.laptop)
+            .and_then(|g| g.current_branch())
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     ctx.places.save_workspace(id, &place)?;
     let policy = ctx.policy(&repo, &place.laptop)?;
     let spec = session_spec(id, &place, &host, &policy);
@@ -1071,7 +1080,7 @@ mod tests {
                 &ProjectId::new(1),
                 &crate::places::ProjectPlace {
                     repo: repo.to_path_buf(),
-                    default_branch: "main".into(),
+                    default_branch: Some("main".into()),
                 },
             )
             .unwrap();

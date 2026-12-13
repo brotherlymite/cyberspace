@@ -91,12 +91,27 @@ impl Git {
 
     /// The commit id of `HEAD`.
     pub fn head(&self) -> Result<String, GitError> {
-        commit_of(&self.root, "HEAD")?.ok_or(GitError::NoCommits)
+        self.head_commit()?.ok_or(GitError::NoCommits)
+    }
+
+    /// The commit id of `HEAD`, or `None` when the branch checked out has
+    /// no commits yet.
+    pub fn head_commit(&self) -> Result<Option<String>, GitError> {
+        commit_of(&self.root, "HEAD")
     }
 
     /// The commit id that `rev` (a branch, tag or commit) names.
     pub fn commit(&self, rev: &str) -> Result<String, GitError> {
         self.base_commit(Some(rev))
+    }
+
+    /// The commit id that `rev` names, or `None` when it names none: a
+    /// branch with no commits yet, or a name the repo does not have. A
+    /// `rev` that could be read as an option or holds control characters
+    /// is refused.
+    pub fn find_commit(&self, rev: &str) -> Result<Option<String>, GitError> {
+        check_rev(rev)?;
+        commit_of(&self.root, rev)
     }
 
     /// Your global excludes file: `core.excludesFile` when it is set, else
@@ -144,7 +159,8 @@ impl Git {
     /// Makes a worktree at `<parent>/<repo>-wt/<slug>` on a new branch
     /// `<prefix><slug>`, from `base` or `HEAD`. When the branch or the
     /// folder exists, it tries `<slug>-2`, `<slug>-3` and so on. Hooks do
-    /// not run.
+    /// not run. A base with no commits (as in a repo with none yet) is
+    /// refused: a new branch needs a commit to start from.
     pub fn create_worktree(&self, req: &NewWorktree) -> Result<WorktreeInfo, GitError> {
         let slug = slugify(&req.title);
         self.check_branch(&format!("{}{slug}", req.prefix))?;
@@ -315,21 +331,39 @@ impl Git {
         }
     }
 
-    /// The commit id a base names; `None` means `HEAD`.
+    /// The commit id a base names; `None` means `HEAD`. `HEAD` or the
+    /// branch checked out with no commits yet is [`GitError::NoCommits`],
+    /// which says more than a bad name.
     pub(crate) fn base_commit(&self, base: Option<&str>) -> Result<String, GitError> {
         let Some(rev) = base else {
             return self.head();
         };
-        let bad = || GitError::BadBase(rev.to_owned());
-        if rev.is_empty()
-            || rev.len() > MAX_REV
-            || rev.starts_with('-')
-            || rev.chars().any(char::is_control)
-        {
-            return Err(bad());
+        if let Some(commit) = self.find_commit(rev)? {
+            return Ok(commit);
         }
-        commit_of(&self.root, rev)?.ok_or_else(bad)
+        let unborn = rev == "HEAD"
+            || self.current_branch()?.is_some_and(|branch| {
+                rev == branch || rev.strip_prefix("refs/heads/") == Some(branch.as_str())
+            });
+        Err(if unborn {
+            GitError::NoCommits
+        } else {
+            GitError::BadBase(rev.to_owned())
+        })
     }
+}
+
+/// Refuses a revision that is empty, too long, could be read as an option,
+/// or holds control characters.
+fn check_rev(rev: &str) -> Result<(), GitError> {
+    if rev.is_empty()
+        || rev.len() > MAX_REV
+        || rev.starts_with('-')
+        || rev.chars().any(char::is_control)
+    {
+        return Err(GitError::BadBase(rev.to_owned()));
+    }
+    Ok(())
 }
 
 /// The top folder and the shared git folder of the work tree at `path`.

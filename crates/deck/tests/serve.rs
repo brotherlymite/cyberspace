@@ -942,6 +942,110 @@ fn attach_starts_deckd_and_bridges_lines() {
     deck.client(ClientKind::Cli).call(Request::Ping).unwrap();
 }
 
+/// tmux servers a test started besides the deck's own; all `deck-test-*`.
+struct TestServers(Vec<String>);
+
+impl TestServers {
+    fn up(&self, i: usize) -> bool {
+        Command::new("tmux")
+            .args(["-L", &self.0[i], "show-options", "-s", "exit-empty"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+}
+
+impl Drop for TestServers {
+    fn drop(&mut self) {
+        // tmux leaves its socket file behind, so remove it too.
+        let dir = PathBuf::from(std::env::var("TMUX_TMPDIR").unwrap_or_else(|_| "/tmp".into()))
+            .join(format!("tmux-{}", nix::unistd::getuid()));
+        for socket in &self.0 {
+            assert!(socket.starts_with("deck-test-"));
+            let _ = Command::new("tmux")
+                .args(["-L", socket, "kill-server"])
+                .output();
+            let _ = std::fs::remove_file(dir.join(socket));
+        }
+    }
+}
+
+/// `deck attach` as the Mac app runs it in its run `run`, up to deckd's
+/// hello answer.
+fn app_attach(deck: &Deck, run: u64) -> Child {
+    let mut attach = deck
+        .command(&["attach"])
+        .env("DECK_LOCAL_APP", run.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let hello = ClientFrame::Hello(Hello::new(ClientKind::Window)).to_line();
+    let stdin = attach.stdin.as_mut().unwrap();
+    stdin.write_all(format!("{hello}\n").as_bytes()).unwrap();
+    let mut line = String::new();
+    BufReader::new(attach.stdout.as_mut().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert!(
+        matches!(ServerFrame::parse(line.trim_end()).unwrap(), ServerFrame::Hello(h) if h.ok),
+        "{line}"
+    );
+    attach
+}
+
+#[test]
+fn each_app_run_starts_new_panes_on_its_own_tmux_server() {
+    let deck = Deck::new();
+    let runs = [1, 2].map(|n| u64::from(std::process::id()) * 10 + n);
+    let servers = TestServers(runs.map(|r| format!("{}-{r}", deck.socket)).to_vec());
+    let cwd = deck.work("runs");
+    let server_of = |id: &PaneId| {
+        deck.client(ClientKind::Cli)
+            .call(Request::PaneTmux { pane: id.clone() })
+            .unwrap()[0]
+            .as_u64()
+    };
+    let mut panes = Vec::new();
+    for run in runs {
+        let mut attach = app_attach(&deck, run);
+        let pane = deck
+            .client(ClientKind::Window)
+            .open(PaneKind::Shell, &cwd, &["sh", "-c", "echo up; cat"])
+            .unwrap();
+        assert_eq!(server_of(&pane.id), Some(run));
+        panes.push(pane.id);
+        // The app quits: its attach ends, deckd and the pane keep running.
+        drop(attach.stdin.take());
+        assert!(attach.wait().unwrap().success());
+    }
+
+    let mut w = deck.client(ClientKind::Window);
+    for (id, run) in panes.iter().zip(runs) {
+        assert_eq!(server_of(id), Some(run), "a pane stays on its server");
+        let text = format!("still here {run}");
+        w.call(Request::PanePaste {
+            pane: id.clone(),
+            text: text.clone(),
+            enter: true,
+        })
+        .unwrap();
+        w.wait_screen(id, &text);
+    }
+    // The earlier run's server exits with its last pane. The server of the
+    // last run stays up while empty: panes made while the app is closed
+    // still start there.
+    for id in panes {
+        w.call(Request::PaneClose { pane: id }).unwrap();
+    }
+    wait_for("the earlier run's server to exit", || {
+        (!servers.up(0)).then_some(())
+    });
+    assert!(servers.up(1));
+}
+
 #[test]
 fn pane_attach_marks_the_pane_seen() {
     let deck = Deck::start();
@@ -1844,8 +1948,15 @@ impl Deck {
 
     /// `deck seed-unpack` with `input` on stdin.
     fn seed_unpack(&self, project: &str, commit: &str, input: &[u8]) -> std::process::Output {
+        self.seed_unpack_argv(
+            &["seed-unpack", "--project", project, "--commit", commit],
+            input,
+        )
+    }
+
+    fn seed_unpack_argv(&self, argv: &[&str], input: &[u8]) -> std::process::Output {
         let mut child = self
-            .command(&["seed-unpack", "--project", project, "--commit", commit])
+            .command(argv)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -2575,6 +2686,55 @@ fn a_tool_installs_into_the_root_in_a_visible_pane_and_is_then_found() {
             .contains("no fake for https://get.pnpm.io/install.sh")
     );
     assert!(!root.join("tmp/install-pnpm.sh").exists());
+}
+
+#[test]
+fn a_cut_seed_is_refused_and_a_seed_from_no_commit_drops_the_old_commit() {
+    let mut deck = Deck::new();
+    deck.remote();
+    deck.serve();
+    let mut w = deck.client(ClientKind::Window);
+    let p = w.add_project("api", "/Users/me/api").unwrap();
+    w.stage(&p.id, ProjectStage::Checking).unwrap();
+    w.stage(&p.id, ProjectStage::Seeding).unwrap();
+    let commit = "c0ffee".repeat(6) + "abcd";
+    assert!(
+        deck.seed_unpack("pr-1", &commit, &seed_tar())
+            .status
+            .success()
+    );
+    let root = deck.work_root();
+    let seed = root.join("projects/pr-1/seed");
+    let commit_file = root.join("projects/pr-1/seed.commit");
+
+    // The laptop stopped after the folder and the first file: the stream
+    // ends between two entries, without tar's end blocks.
+    let other = "beef".repeat(10);
+    let cut = &seed_tar()[..3 * 512];
+    let out = deck.seed_unpack("pr-1", &other, cut);
+    assert!(!out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("ends early"),
+        "{out:?}"
+    );
+    assert!(seed.join("run.sh").is_file(), "the whole old seed stays");
+    assert_eq!(
+        std::fs::read_to_string(&commit_file).unwrap(),
+        format!("{commit}\n")
+    );
+
+    // A repo with no commits yet seeds an empty folder with no commit.
+    let empty = tar::Builder::new(Vec::new()).into_inner().unwrap();
+    let out = deck.seed_unpack_argv(&["seed-unpack", "--project", "pr-1"], &empty);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(std::fs::read_dir(&seed).unwrap().count(), 0);
+    assert!(!commit_file.exists());
+    let ready = w.stage(&p.id, ProjectStage::Ready).unwrap();
+    assert_eq!(ready.seed_commit, None);
+    assert_eq!(
+        ready.seed_folder.as_deref().map(Path::new),
+        Some(seed.as_path())
+    );
 }
 
 #[test]

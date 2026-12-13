@@ -293,9 +293,17 @@ export class ScheduleDialog {
     this.dayButtons.get(d)?.setAttribute('aria-pressed', String(this.days.has(d)));
   }
 
-  /** Offer the window names of the picked harness's last usage read. */
+  /**
+   * Offer the window names of the picked harness's last usage read. With
+   * several accounts, a plain name matches every account's window (deckd
+   * follows the one that resets first), and `account · name` picks one.
+   */
   private fillWindows(pick: boolean): void {
-    const names = this.host.store.usage.get(this.harness.value)?.windows.map((w) => w.name) ?? [];
+    const windows = this.host.store.usage.get(this.harness.value)?.windows ?? [];
+    const plain = windows.map((w) => w.name);
+    const named = windows.flatMap((w) => (w.account === undefined ? [] : [`${w.account} · ${w.name}`]));
+    // deck-proto takes a window name of at most 64 bytes.
+    const names = [...new Set([...plain, ...named])].filter((n) => new TextEncoder().encode(n).length <= 64);
     this.windows.replaceChildren(...names.map((n) => h('option', { attrs: { value: n } })));
     if (pick) this.window.value = names.find((n) => /week/i.test(n)) ?? names[0] ?? 'weekly';
   }

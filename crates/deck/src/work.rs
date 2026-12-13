@@ -194,19 +194,30 @@ impl Work {
 
 /// `deck seed-unpack`: unpack the seed tar on stdin into
 /// `projects/<id>/seed` with the strict checks of [`unpack_seed`], then
-/// write `seed.commit`. A refused stream leaves the old seed as it was.
-/// Prints `{"files":N,"bytes":M}`. It does not talk to deckd: the laptop
-/// moves the project to its next stage after this.
-pub fn seed_unpack(project: &str, commit: &str) -> Result<(), String> {
+/// write `seed.commit`, or remove it for a seed made from no commit. A
+/// refused or cut stream leaves the old seed and its `seed.commit` as they
+/// were. Prints `{"files":N,"bytes":M}`. It does not talk to deckd: the
+/// laptop moves the project to its next stage after this.
+pub fn seed_unpack(project: &str, commit: Option<&str>) -> Result<(), String> {
     let id = ProjectId::try_from(project).map_err(|e| e.to_string())?;
-    check_commit(commit).map_err(|e| e.to_string())?;
+    if let Some(commit) = commit {
+        check_commit(commit).map_err(|e| e.to_string())?;
+    }
     let work = Work::from_env()?;
     work.make_project_dir(&id)?;
     let count = unpack_seed(io::stdin().lock(), &work.seed(&id), &SeedLimits::default())
         .map_err(|e| e.to_string())?;
     let file = work.seed_commit_file(&id);
-    write_private(&file, format!("{commit}\n").as_bytes())
-        .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    match commit {
+        Some(commit) => write_private(&file, format!("{commit}\n").as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", file.display()))?,
+        None => match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(format!("cannot remove {}: {e}", file.display()));
+            }
+            _ => {}
+        },
+    }
     let line = serde_json::to_string(&count).map_err(|e| e.to_string())?;
     println!("{line}");
     Ok(())

@@ -8,6 +8,7 @@ use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -95,6 +96,20 @@ impl Drop for Running {
     }
 }
 
+/// A request to stop a long run, like the project stages. Clones share it.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
 /// What lives as long as the app.
 #[derive(Default)]
 pub struct Shared {
@@ -102,6 +117,8 @@ pub struct Shared {
     pub sync: crate::syncmon::View,
     /// The stage each project failed in, so Retry starts there.
     pub failed: Mutex<HashMap<String, ProjectStage>>,
+    /// How to stop the project stages that run, by project id.
+    pub stops: Mutex<HashMap<String, Stop>>,
 }
 
 /// Where deckd and the panes run.
@@ -262,11 +279,16 @@ impl Ctx {
 
     /// The sync rules of the folder `root` of the project at `repo`: the
     /// repo's ignores, the built-in rules, your global excludes and the
-    /// repo's own `[[sync]]` settings.
+    /// repo's own `[[sync]]` settings. A project folder that is not a git
+    /// repo has no git settings, so no global excludes.
     pub fn policy(&self, repo: &Path, root: &Path) -> Result<Policy, String> {
-        let global_excludes = Git::open(repo)
-            .and_then(|g| g.excludes_file())
-            .map_err(|e| e.to_string())?;
+        let global_excludes = if crate::places::has_git(repo) {
+            Git::open(repo)
+                .and_then(|g| g.excludes_file())
+                .map_err(|e| e.to_string())?
+        } else {
+            None
+        };
         let opts = PolicyOptions {
             global_excludes,
             user: config::sync_rules(&self.sync_rules, repo),

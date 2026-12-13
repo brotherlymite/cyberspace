@@ -448,20 +448,35 @@ fn schedule_line(s: &ScheduleInfo) -> String {
     line
 }
 
+/// One harness's usage, its windows under the account they belong to.
 fn usage_text(r: &UsageReport) -> String {
     let mut out = format!("{}  read {}\n", r.harness, utc(r.read_at));
     if let Some(e) = &r.error {
-        let _ = writeln!(out, "  error: {e}");
+        // A plain state (not installed, signed out) is no error.
+        let label = if r.state.is_some() { "" } else { "error: " };
+        let _ = writeln!(out, "  {label}{e}");
     }
-    for w in &r.windows {
-        let left = w
-            .remaining_percent
-            .map_or("unknown".to_owned(), |p| format!("{p}% left"));
-        let reset = w
-            .resets_at
-            .map_or(String::new(), |t| format!(", resets {}", utc(t)));
-        let name = if w.name.is_empty() { "-" } else { &w.name };
-        let _ = writeln!(out, "  {name}: {left}{reset}");
+    for group in r.windows.chunk_by(|a, b| a.account == b.account) {
+        let indent = match group.first().and_then(|w| w.account.as_deref()) {
+            Some(account) => {
+                let _ = writeln!(out, "  {account}");
+                "    "
+            }
+            None => "  ",
+        };
+        for w in group {
+            let left = w
+                .remaining_percent
+                .map_or("unknown".to_owned(), |p| format!("{p}% left"));
+            let reset = w
+                .resets_at
+                .map_or(String::new(), |t| format!(", resets {}", utc(t)));
+            let name = if w.name.is_empty() { "-" } else { &w.name };
+            let _ = writeln!(out, "{indent}{name}: {left}{reset}");
+        }
+    }
+    for account in &r.accounts_without_usage {
+        let _ = writeln!(out, "  {account}\n    no usage numbers");
     }
     out
 }

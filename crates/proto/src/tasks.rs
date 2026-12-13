@@ -371,7 +371,9 @@ pub enum ScheduleKind {
     /// resets, when at least `min_percent` is left; stop when `reserve_percent` is reached.
     BeforeReset {
         harness: String,
-        /// Matches a usage window by name, case-insensitive (`weekly`, `Gemini Pro`).
+        /// Matches a usage window by name, or by account and name
+        /// (`anthropic · you@example.com · Claude 7 Day`), case-insensitive
+        /// (`weekly`, `Gemini Pro`).
         window: String,
         hours_before: u32,
         min_percent: u8,
@@ -530,11 +532,27 @@ pub struct ScheduleInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UsageWindowInfo {
     pub name: String,
+    /// Whose window it is when the harness signs in to several accounts,
+    /// such as `anthropic · you@example.com`. Untrusted text from the
+    /// harness, cleaned and cut. It may hold an email: never log it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_percent: Option<u8>,
     /// Unix seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<i64>,
+}
+
+/// Why a usage read has no windows, when that is a plain state of the
+/// harness rather than a failure. [`UsageReport::error`] says it in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageState {
+    /// The usage command's program is not on the host.
+    NotInstalled,
+    /// The harness answered, but no account is signed in.
+    SignedOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -543,9 +561,17 @@ pub struct UsageReport {
     pub read_at: i64,
     #[serde(default)]
     pub windows: Vec<UsageWindowInfo>,
-    /// Why the last read failed, when it did.
+    /// Signed-in accounts that gave no numbers (their read failed, or the
+    /// harness turned them off), named like [`UsageWindowInfo::account`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts_without_usage: Vec<String>,
+    /// Why the last read failed, or the words for `state`. Either way
+    /// there are no windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Set when `error` is a plain state, not a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<UsageState>,
 }
 
 fn check_text(what: &str, s: &str, max: usize) -> Result<(), ProtoError> {

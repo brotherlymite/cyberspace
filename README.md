@@ -18,6 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/brotherlymite/cyberspace/main/scrip
 
 Open **Cyberspace** from your applications. Pick **This laptop** or [set up a VPS](#set-up-a-vps). You can run the same command again to update.
 
+https://github.com/user-attachments/assets/4ecb4248-60c9-4538-8430-6ee2116a5b2c
+
 ---
 
 Agents run on your server around the clock. You run them from one window.

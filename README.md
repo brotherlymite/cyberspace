@@ -2,7 +2,7 @@
 
 **Your command deck for AI agents.**
 
-<img width="2560" height="1280" alt="Cyberspace GitHub banner 1280×640" src="https://github.com/user-attachments/assets/5a77064d-5c36-4a3a-975a-115e993585c9" />
+<img width="2560" height="1280" alt="Cyberspace GitHub banner 1280×640 2" src="https://github.com/user-attachments/assets/60a65e70-719d-46c4-9b16-5fadd9ec3606" />
 
 *Jack in. Spin up a fleet of coding agents on your own server or locally. Run them, watch them, steer them and talk to them from one window, and get updates on your phone through Telegram.*
 
@@ -58,26 +58,10 @@ No server? The whole deck also runs on your laptop.
 
 ---
 
-## How it works
+## Architecture
 
-```mermaid
-flowchart LR
-  subgraph L["Laptop"]
-    App["Cyberspace app"]
-    Git[("Your repos")]
-  end
-  subgraph V["VPS"]
-    D["deckd"]
-    T["tmux: agents"]
-    W[("Work folders")]
-  end
-  App -- "ssh: commands, events" --> D
-  App -- "ssh: terminals" --> T
-  Git <-- "Mutagen sync" --> W
-  D --> T --- W
-  D <--> TG["Telegram"]
-  D <--> AI["Manager (ChatGPT)"]
-```
+<img width="3413" height="1493" alt="cyberspace-architecture-light" src="https://github.com/user-attachments/assets/214360be-f2df-4eab-b097-64ceca905d7b" />
+
 
 There are three parts:
 - **deckd** runs on the VPS, or on the laptop in local mode. It owns the agents, tasks, queue, schedules, manager and Telegram bot, and it keeps running when the window closes.

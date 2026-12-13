@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MAX_WALLS, Swipe, Walls } from '../src/walls.ts';
-import { parseWallSave } from '../src/wire.ts';
-import { parsePaneId } from '../src/wire.ts';
+import { localPaneId, parseLaptopTerms, parsePaneId, parseWallSave } from '../src/wire.ts';
 
 const p1 = parsePaneId('p1');
 const p2 = parsePaneId('p2');
@@ -74,19 +73,26 @@ test('there are at most nine walls, and stepping stops at the ends', () => {
   assert.equal(w.index, 1);
 });
 
-test('walls survive a save and a read, without the window-only panes', () => {
+test('walls survive a save and a read, laptop terminals included', () => {
+  const laptop = localPaneId(1);
   const w = new Walls();
   w.settle([p1]);
   const two = w.add();
-  w.settle([p1, p2]);
-  const json = JSON.parse(JSON.stringify(w.toJSON((id) => id !== p1)));
-  const back = Walls.from(parseWallSave(json));
+  w.settle([p1, p2, laptop]);
+  const back = Walls.from(parseWallSave(JSON.parse(JSON.stringify(w.toJSON()))));
   assert.deepEqual(back.list, [1, two]);
   assert.equal(back.current, two);
+  assert.equal(back.wallOf(p1), 1);
   assert.equal(back.wallOf(p2), two);
-  assert.equal(back.wallOf(p1), undefined);
+  assert.equal(back.wallOf(laptop), two);
   // A new wall after a read gets a fresh id.
   assert.equal(back.add(), 3);
+});
+
+test('saved laptop terminals read back, and a deckd pane id is refused', () => {
+  const saved = [{ id: 'L4', title: 'laptop', cwd: '/Users/me', created: 9 }];
+  assert.deepEqual(parseLaptopTerms(JSON.parse(JSON.stringify(saved))), saved);
+  assert.throws(() => parseLaptopTerms([{ ...saved[0], id: 'p4' }]), /laptop terminal id/);
 });
 
 test('a broken save starts fresh with one wall', () => {

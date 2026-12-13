@@ -1670,10 +1670,13 @@ mod tests {
             read_at: 9,
             windows: vec![UsageWindowInfo {
                 name: "7 Day".into(),
+                account: Some("anthropic · one@example.com".into()),
                 remaining_percent: Some(95),
                 resets_at: Some(1_797_152_400),
             }],
+            accounts_without_usage: vec!["anthropic · two@example.com".into()],
             error: None,
+            state: None,
         };
         store.put_usage(&report).unwrap();
         drop(store);

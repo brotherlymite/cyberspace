@@ -37,7 +37,7 @@ pub use projects::{
 pub use tasks::{
     Actor, Gate, HistoryEntry, Priority, RunOutcome, ScheduleDraft, ScheduleInfo, ScheduleKind,
     ScheduleRun, Step, StepMode, StepSpec, StepState, StepStatus, TaskDraft, TaskInfo, TaskPatch,
-    TaskStatus, TaskWorkspace, UsageReport, UsageWindowInfo, Weekday,
+    TaskStatus, TaskWorkspace, UsageReport, UsageState, UsageWindowInfo, Weekday,
 };
 
 /// The protocol number. Both sides must agree, or the hello fails.
@@ -592,6 +592,11 @@ pub enum Request {
     /// it: `deck pane-attach` attaches to it, never to the session's current
     /// window. Answer: the optional server generation and the pane id.
     PaneTmux { pane: PaneId },
+    /// From `deck attach` of the Mac app: start new panes on the tmux
+    /// server `<socket>-<generation>`, which that attach started, so they
+    /// run under the app run that is open now (SPEC 12). Panes stay on
+    /// their own server. A remote deck refuses it. Answer: `null`.
+    TmuxServer { generation: u64 },
     /// The commands below come only from a pane's voice extension, on its
     /// own connection, and act on that pane only.
     ///
@@ -699,6 +704,7 @@ impl Request {
             Request::PaneVoiceStart { .. } => "pane_voice_start",
             Request::PaneVoiceStop { .. } => "pane_voice_stop",
             Request::PaneTmux { .. } => "pane_tmux",
+            Request::TmuxServer { .. } => "tmux_server",
             Request::PaneVoiceRegister { .. } => "pane_voice_register",
             Request::PaneVoiceAnswer { .. } => "pane_voice_answer",
             Request::PaneVoicePhase { .. } => "pane_voice_phase",
@@ -788,7 +794,7 @@ impl Request {
             | Request::ManagerLogout { .. }
             | Request::PaneVoiceStart { .. }
             | Request::PaneVoiceStop { .. } => client == Window,
-            Request::PaneTmux { .. } => client == Cli,
+            Request::PaneTmux { .. } | Request::TmuxServer { .. } => client == Cli,
             Request::PaneVoiceRegister { .. }
             | Request::PaneVoiceAnswer { .. }
             | Request::PaneVoicePhase { .. }

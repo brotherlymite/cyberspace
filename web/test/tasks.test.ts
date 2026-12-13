@@ -193,6 +193,21 @@ test('usage reports parse; a missing window list is empty and percents stay in r
   refused(() => parseUsageReport({ ...r, read_at: 'now' }), /^usage report\.read_at/);
 });
 
+test('usage reports carry accounts and plain states', () => {
+  const accounts = {
+    harness: 'omp',
+    read_at: 5,
+    windows: [{ name: 'Claude 7 Day', account: 'anthropic · one@example.com', remaining_percent: 14, resets_at: 99 }],
+    accounts_without_usage: ['anthropic · two@example.com'],
+  };
+  assert.deepEqual(parseUsageReport(accounts), accounts);
+  // An empty list reads like a missing one.
+  assert.deepEqual(parseUsageReport({ ...accounts, accounts_without_usage: [] }), { harness: 'omp', read_at: 5, windows: accounts.windows });
+  const missing = { harness: 'agy', read_at: 5, windows: [], error: 'Antigravity CLI is not installed on this host', state: 'not_installed' };
+  assert.deepEqual(parseUsageReport(missing), missing);
+  refused(() => parseUsageReport({ ...missing, state: 'asleep' }), /^usage report\.state/);
+});
+
 test('history entries parse and refuse an unknown actor', () => {
   assert.deepEqual(parseHistory([{ at: 3, who: 'telegram', text: 'moved' }]), [{ at: 3, who: 'telegram', text: 'moved' }]);
   refused(() => parseHistory([{ at: 3, who: 'ghost', text: 'x' }]), /^history\[0\]\.who/);

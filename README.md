@@ -76,7 +76,7 @@ flowchart LR
   Git <-- "Mutagen sync" --> W
   D --> T --- W
   D <--> TG["Telegram"]
-  D <--> AI["ChatGPT (manager)"]
+  D <--> AI["Manager (ChatGPT)"]
 ```
 
 There are three parts:
@@ -120,7 +120,7 @@ Use a Linux server on x86_64 or ARM64. Both builds of `deck` are in the app. You
 
 Everything the deck puts on the server lives in `~/cyberspace`. **Uninstall from VPS** removes it. When the app updates, click **Update deck on the VPS** in the banner.
 
-> **Local mode:** choose **This laptop** in Settings instead. Agents run in tmux on your laptop, with no VPS and no sync.
+> **Local mode:** choose **This laptop** in Settings instead. Agents and terminals run in tmux on your laptop, with no VPS and no sync.
 
 ---
 
@@ -129,7 +129,7 @@ Everything the deck puts on the server lives in `~/cyberspace`. **Uninstall from
 | To… | Do |
 |---|---|
 | Start an agent | `Ctrl+Space` `n`: pick the project, agent and model. It runs in your repo folder, or in a new worktree if another agent is already there. |
-| Open a terminal on the VPS | **+ Terminal**, or `Ctrl+Space` `Enter` |
+| Open a terminal on the VPS | **+ Terminal**, or `Ctrl+Space` `Enter`. It keeps running after you quit the app, until you close it. |
 | Jump to who needs you | `Ctrl+Space` `j` |
 | Plan or queue work | the **Tasks** screen, or ask the manager |
 | Schedule work | **Tasks → Schedules**, or *"run T-12 tonight before the reset"* |

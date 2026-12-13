@@ -90,9 +90,15 @@ test('a sync report with an unknown badge or a bad count is refused', () => {
 });
 
 test('adding a local project needs no VPS file survey', () => {
-  const local = { repo: '/r/shop', name: 'shop', default_branch: 'main', head_commit: 'a'.repeat(40), mode: 'local', existing: null };
+  const local = { repo: '/r/shop', name: 'shop', git: true, default_branch: 'main', head_commit: 'a'.repeat(40), mode: 'local', existing: null };
   assert.deepEqual(parsePreflight(local), local);
   refused(() => parsePreflight({ ...local, mode: 'remote' }), /^preflight\.stays_home/);
+  // A repo with no commits yet, and a folder that is not a git repo.
+  const fresh = { ...local, head_commit: null };
+  assert.deepEqual(parsePreflight(fresh), fresh);
+  const plain = { ...local, git: false, default_branch: null, head_commit: null };
+  assert.deepEqual(parsePreflight(plain), plain);
+  refused(() => parsePreflight({ ...local, git: 'no' }), /^preflight\.git/);
 });
 
 test('a failed local agent frees the checkout but a VPS workspace still uses it', () => {
@@ -110,6 +116,7 @@ test('the preflight report parses, with and without an existing project', () => 
   const raw = {
     repo: '/r/shop',
     name: 'shop',
+    git: true,
     default_branch: 'main',
     head_commit: 'a'.repeat(40),
     mode: 'remote',

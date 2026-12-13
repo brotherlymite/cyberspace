@@ -39,7 +39,7 @@ pub enum GitError {
     NotRepo { path: PathBuf, detail: String },
     #[error("{} is not a worktree of this repo", .0.display())]
     NotWorktree(PathBuf),
-    #[error("the repo has no commits yet")]
+    #[error("the branch checked out has no commits yet")]
     NoCommits,
     #[error("bad branch name {0:?}")]
     BadBranch(String),

@@ -33,6 +33,11 @@ const MAX_PATH: usize = 4096;
 const MAX_PAX: u64 = 64 * 1024;
 /// The longest entry path shown in an error.
 const MAX_SHOWN: usize = 300;
+/// A tar block.
+const BLOCK: usize = 512;
+/// The most zero bytes taken after the first end block: the second end
+/// block, and padding up to a 10 KiB tar record.
+const MAX_END: usize = 20 * BLOCK;
 
 /// What [`unpack_seed`] accepts at most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,19 +126,31 @@ pub fn filter_seed<R: Read, W: Write>(
     Ok(count)
 }
 
+/// Write a seed with no entries, for a folder with no commit to seed from
+/// (a repo with no commits yet, or a folder that is not a git repo). Its
+/// files reach the host with the first sync instead.
+pub fn empty_seed(out: impl Write) -> Result<(), SyncError> {
+    tar::Builder::new(out)
+        .into_inner()
+        .map(drop)
+        .map_err(SyncError::Tar)
+}
+
 /// Unpack a seed tar stream into `dest`, which it replaces.
 ///
 /// The stream is written into a new sibling folder first (mode 0700), and
-/// moved to `dest` only when every entry passed, so a refused stream
-/// leaves `dest` as it was. An existing `dest` folder is moved aside and
-/// removed after the new one is in place.
+/// moved to `dest` only when every entry passed and the stream ended with
+/// tar's end blocks, so a refused or cut stream leaves `dest` as it was.
+/// An existing `dest` folder is moved aside and removed after the new one
+/// is in place.
 ///
 /// Refused: absolute paths, `.` or `..` parts, paths that are not UTF-8,
 /// hard links, devices and other special entries, links whose target
-/// leaves the tree, an entry under a link, a path named twice, and more
-/// bytes or entries than `limits` allow.
+/// leaves the tree, an entry under a link, a path named twice, more bytes
+/// or entries than `limits` allow, and a stream without its end blocks
+/// (the sender stopped or the connection broke).
 pub fn unpack_seed(
-    input: impl Read,
+    mut input: impl Read,
     dest: &Path,
     limits: &SeedLimits,
 ) -> Result<SeedCount, SyncError> {
@@ -153,7 +170,7 @@ pub fn unpack_seed(
         .map_err(|e| SyncError::io(parent, e))?;
     let root = staging.path();
     let mut count = SeedCount::default();
-    each_member(input, limits.max_entries, |member, data| {
+    each_member(&mut input, limits.max_entries, |member, data| {
         let path = rel_path(&member.path).map_err(|reason| refuse(&member.path, reason))?;
         match member.kind {
             Kind::Other(reason) => Err(refuse(&member.path, reason)),
@@ -212,8 +229,29 @@ pub fn unpack_seed(
             }
         }
     })?;
+    check_end(&mut input)?;
     replace_dir(staging, dest, parent)?;
     Ok(count)
+}
+
+/// What follows the first end block, which the tar reader took. A stream
+/// cut between two entries reads like a whole archive to it; only the
+/// second end block tells the two apart.
+fn check_end(input: &mut impl Read) -> Result<(), SyncError> {
+    let mut rest = Vec::with_capacity(BLOCK);
+    input
+        .take(MAX_END as u64 + 1)
+        .read_to_end(&mut rest)
+        .map_err(SyncError::Tar)?;
+    if rest.len() < BLOCK {
+        return Err(bad_archive(
+            "the archive ends early: the sender stopped or the connection broke",
+        ));
+    }
+    if rest.len() > MAX_END || rest.iter().any(|b| *b != 0) {
+        return Err(bad_archive("the archive has data after its end"));
+    }
+    Ok(())
 }
 
 /// Put the folder `staging` in place of `dest`.
@@ -795,6 +833,19 @@ mod tests {
                 "cut inside a file",
                 RawTar::new().file("a", "0123456789").bytes()[..515].to_vec(),
             ),
+            (
+                "cut between two entries",
+                RawTar::new().file("a", "x").file("b", "y").bytes()[..2 * BLOCK].to_vec(),
+            ),
+            (
+                "cut inside the end blocks",
+                RawTar::new().file("a", "x").bytes()[..3 * BLOCK].to_vec(),
+            ),
+            ("nothing at all", Vec::new()),
+            (
+                "data after the end",
+                [RawTar::new().file("a", "x").bytes(), vec![1; BLOCK]].concat(),
+            ),
         ];
         for (name, tar) in cases {
             let parent = tempfile::tempdir().unwrap();
@@ -811,6 +862,19 @@ mod tests {
             );
             assert!(!parent.path().join("x").exists() && !parent.path().join("evil").exists());
         }
+    }
+
+    #[test]
+    fn an_empty_seed_unpacks_to_an_empty_folder() {
+        let mut seed = Vec::new();
+        empty_seed(&mut seed).unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let dest = parent.path().join("seed");
+        fs::create_dir(&dest).unwrap();
+        fs::write(dest.join("old.txt"), "old\n").unwrap();
+        let count = unpack_seed(&seed[..], &dest, &SeedLimits::default()).unwrap();
+        assert_eq!(count, SeedCount::default());
+        assert_eq!(fs::read_dir(&dest).unwrap().count(), 0);
     }
 
     #[test]

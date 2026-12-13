@@ -129,7 +129,9 @@ fn new_boot() -> u64 {
 
 pub(crate) struct Deckd {
     pub(crate) paths: Paths,
-    tmux: Arc<Tmux>,
+    /// The tmux server for new panes. The Mac app's `deck attach` can name
+    /// another one (`tmux_server`); panes stay on the server they started on.
+    tmux: Mutex<Arc<Tmux>>,
     boot: u64,
     host: Host,
     /// `[host] remote = true`: workdirs are copies of project seeds, and
@@ -544,7 +546,7 @@ impl Deckd {
         let manager = Manager::new(&paths.config, secrets.clone(), &log);
         let deckd = Self {
             paths,
-            tmux,
+            tmux: Mutex::new(tmux),
             boot,
             host: settings.host(),
             remote: settings.remote,
@@ -570,6 +572,47 @@ impl Deckd {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The tmux server for new panes.
+    fn tmux(&self) -> Arc<Tmux> {
+        Arc::clone(&self.tmux.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Start new panes on the server `deck attach` started for the Mac app
+    /// run that is open now (SPEC 12): macOS gives a pane the app's folder
+    /// access only while the app run that started its server lives. The
+    /// server used before exits once its last pane closes.
+    fn use_tmux_server(&self, generation: u64) -> Result<(), String> {
+        if self.remote {
+            return Err("a remote deck keeps its own tmux server".to_owned());
+        }
+        if !(1..1 << 53).contains(&generation) {
+            return Err(format!("bad tmux server number {generation}"));
+        }
+        if self.tmux().generation() == Some(generation) {
+            return Ok(());
+        }
+        let next =
+            Tmux::for_generation(&tmux_socket(), Some(generation)).map_err(|e| e.to_string())?;
+        // deckd must not start it: then it would run under deckd's app run.
+        if !next.running() {
+            return Err(format!("tmux server {} does not run", next.socket()));
+        }
+        let socket = next.socket().to_owned();
+        let before = std::mem::replace(
+            &mut *self.tmux.lock().unwrap_or_else(|e| e.into_inner()),
+            Arc::new(next),
+        );
+        // The shared server stays up, as always; only a Mac app server goes.
+        if before.generation().is_some() {
+            if let Err(e) = before.exit_when_empty() {
+                self.log.line(format!("tmux: {e}"));
+            }
+        }
+        self.log
+            .line(format!("new panes start on tmux -L {socket}"));
+        Ok(())
     }
 
     /// Send an event to every window.
@@ -890,6 +933,10 @@ impl Deckd {
         }
         let null = || Ok(serde_json::Value::Null);
         match req {
+            Request::TmuxServer { generation } => {
+                self.use_tmux_server(generation)?;
+                null()
+            }
             Request::Ping => json(&Pong {
                 version: VERSION.to_owned(),
                 boot: self.boot,
@@ -1091,7 +1138,7 @@ impl Deckd {
 
     /// Opening a folder can succeed even when macOS denies reading its contents.
     fn check_agent_folder(&self, cwd: &str) -> Result<(), String> {
-        if self.tmux.generation().is_some() {
+        if self.tmux().generation().is_some() {
             fs::read_dir(cwd).and_then(|mut entries| entries.next().transpose()).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::PermissionDenied {
                     format!("macOS blocked access to {cwd}. Choose the folder again in Cyberspace or allow it in System Settings → Privacy & Security → Files and Folders.")
@@ -1278,9 +1325,8 @@ impl Deckd {
                  then try again"
             ));
         }
-        let started = self
-            .tmux
-            .new_session(&id, &l.cwd, &l.argv, &env, COLS, ROWS);
+        let server = self.tmux();
+        let started = server.new_session(&id, &l.cwd, &l.argv, &env, COLS, ROWS);
         // Read before the lock: on macOS this runs `ps`.
         let start = match &started {
             Ok(NewPane { pid: Some(pid), .. }) => proc::start(*pid),
@@ -1295,7 +1341,7 @@ impl Deckd {
         // The task may have gone to the archive while the pane started.
         if let Some(e) = l.task.as_ref().and_then(|t| st.linkable(t).err()) {
             drop(st);
-            let _ = self.tmux.kill_session(&id);
+            let _ = server.kill_session(&id);
             return Err(e);
         }
         let info = PaneInfo {
@@ -1316,7 +1362,7 @@ impl Deckd {
             voice: false,
         };
         let row = PaneRow {
-            tmux_boot: self.tmux.generation(),
+            tmux_boot: server.generation(),
             info: info.clone(),
             hook_lamp: None,
             state_time: 0,
@@ -1324,14 +1370,14 @@ impl Deckd {
         };
         if let Err(e) = st.store.insert(&row, self.host.as_str()) {
             drop(st);
-            let _ = self.tmux.kill_session(&id);
+            let _ = server.kill_session(&id);
             return Err(e.to_string());
         }
         let voice_root = self.record_root(&mut st, &id, started, start.as_deref());
         st.panes.insert(
             id.clone(),
             Live {
-                server: Arc::clone(&self.tmux),
+                server,
                 row,
                 born: Instant::now(),
                 activity: 0,

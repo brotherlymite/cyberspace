@@ -7,7 +7,7 @@ use deck_proto::tasks::MAX_SPEC;
 use deck_proto::text::{clean_line, clean_paste};
 use deck_proto::{
     MAX_TITLE, PendingAction, PendingState, Priority, Request, StepStatus, TaskDraft, TaskId,
-    TaskInfo, TaskStatus, UsageReport,
+    TaskInfo, TaskStatus, UsageReport, UsageWindowInfo,
 };
 use serde::de::DeserializeOwned;
 
@@ -574,33 +574,49 @@ fn usage_text(reports: &[UsageReport], now: i64) -> String {
         return "No usage read yet.".to_owned();
     }
     let mut text = String::from("Quota left:");
+    let window = |w: &UsageWindowInfo| {
+        let left = w
+            .remaining_percent
+            .map_or_else(|| "unknown".to_owned(), |p| format!("{p} % left"));
+        match w.resets_at.filter(|t| *t > now) {
+            Some(t) => format!(
+                "{} {left}, resets in {}",
+                clean_line(&w.name, 40),
+                span_text(t - now)
+            ),
+            None => format!("{} {left}", clean_line(&w.name, 40)),
+        }
+    };
     for r in reports {
         text.push_str(&format!("\n{}: ", clean_line(&r.harness, 32)));
         if let Some(e) = &r.error {
-            text.push_str(&format!("could not read it ({})", clean_line(e, 200)));
+            // A plain state (not installed, signed out) is no failure.
+            if r.state.is_some() {
+                text.push_str(&clean_line(e, 200));
+            } else {
+                text.push_str(&format!("could not read it ({})", clean_line(e, 200)));
+            }
             continue;
         }
-        let windows: Vec<String> = r
-            .windows
-            .iter()
-            .map(|w| {
-                let left = w
-                    .remaining_percent
-                    .map_or_else(|| "unknown".to_owned(), |p| format!("{p} % left"));
-                match w.resets_at.filter(|t| *t > now) {
-                    Some(t) => format!(
-                        "{} {left}, resets in {}",
-                        clean_line(&w.name, 40),
-                        span_text(t - now)
-                    ),
-                    None => format!("{} {left}", clean_line(&w.name, 40)),
-                }
-            })
-            .collect();
-        if windows.is_empty() {
+        if r.windows.is_empty() && r.accounts_without_usage.is_empty() {
             text.push_str("no windows");
-        } else {
-            text.push_str(&windows.join("; "));
+        }
+        // Windows with no account follow the harness; each account gets a
+        // line of its own.
+        for group in r.windows.chunk_by(|a, b| a.account == b.account) {
+            let windows = group.iter().map(window).collect::<Vec<_>>().join("; ");
+            match group.first().and_then(|w| w.account.as_deref()) {
+                Some(account) => {
+                    text.push_str(&format!("\n  {}: {windows}", clean_line(account, 80)));
+                }
+                None => text.push_str(&windows),
+            }
+        }
+        for account in &r.accounts_without_usage {
+            text.push_str(&format!(
+                "\n  {}: no usage numbers",
+                clean_line(account, 80)
+            ));
         }
     }
     text

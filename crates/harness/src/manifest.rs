@@ -18,6 +18,13 @@ pub const MAX_PROMPT: usize = 128 * 1024 - 1;
 pub const MAX_USAGE_JSON: usize = 1 << 20;
 /// Year 10000 in Unix seconds: a reset time at or past it is junk.
 const MAX_UNIX: f64 = 253_402_300_800.0;
+/// The longest account name of a usage window, in characters.
+const MAX_ACCOUNT: usize = 120;
+/// The most pointers in `[usage] account` and in each list of
+/// `[usage.without_usage]`.
+const MAX_USAGE_POINTERS: usize = 4;
+/// The most accounts without usage that one report keeps.
+const MAX_WITHOUT_USAGE: usize = 50;
 
 /// Where an agent runs. It sets the default permission level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,10 +133,24 @@ pub struct RunResult {
 pub struct UsageWindow {
     /// Empty when the report has no name for it.
     pub name: String,
+    /// Whose window it is, from `[usage] account`: the parts found, joined
+    /// with ` · ` (`anthropic · you@example.com`). None when the manifest
+    /// names no account or the report has none of its parts.
+    pub account: Option<String>,
     /// From 0 to 100.
     pub remaining_percent: Option<f64>,
     /// When the window resets, in Unix seconds.
     pub resets_at: Option<i64>,
+}
+
+/// A usage report as [`Manifest::parse_usage`] reads it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct UsageRead {
+    pub windows: Vec<UsageWindow>,
+    /// Accounts that the report lists with no numbers
+    /// (`[usage.without_usage]`), named like [`UsageWindow::account`],
+    /// each once.
+    pub accounts_without_usage: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -252,6 +273,24 @@ struct Usage {
     /// 0 to 1: the other way to give what is left.
     remaining_fraction: Option<String>,
     resets_at: Option<String>,
+    /// JSON pointers that name the account of a window. They are read on
+    /// the item that the first `*` of `items` picks (one report of
+    /// several), or on the whole report when `items` has no `*`.
+    #[serde(default)]
+    account: Vec<String>,
+    without_usage: Option<WithoutUsage>,
+}
+
+/// Accounts that a usage report lists apart from the windows, with no
+/// numbers: signed in, but their read failed, or the harness turned them
+/// off.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithoutUsage {
+    /// JSON pointers to lists of accounts, from the top of the report.
+    lists: Vec<String>,
+    /// JSON pointers that name each account in those lists.
+    account: Vec<String>,
 }
 
 /// The shell that runs a harness's install script.
@@ -449,6 +488,11 @@ impl Manifest {
                 if let Some(p) = p {
                     check_pointer(kind, p)?;
                 }
+            }
+            check_pointers("usage.account", &u.account)?;
+            if let Some(w) = &u.without_usage {
+                check_pointers("usage.without_usage.lists", &w.lists)?;
+                check_pointers("usage.without_usage.account", &w.account)?;
             }
         }
         if let Some(v) = &self.voice {
@@ -783,8 +827,10 @@ impl Manifest {
     /// Reads the output of [`Manifest::usage_argv`]. The text is untrusted:
     /// names are cleaned and cut to length. A reset time is a number of
     /// Unix seconds (above 10^12, milliseconds), a string holding one, or
-    /// an RFC 3339 time; anything else is unknown.
-    pub fn parse_usage(&self, json: &str) -> Result<Vec<UsageWindow>, HarnessError> {
+    /// an RFC 3339 time; anything else is unknown. A list of accounts
+    /// without usage that is missing, or an account in it with no name,
+    /// is skipped.
+    pub fn parse_usage(&self, json: &str) -> Result<UsageRead, HarnessError> {
         let usage = self
             .usage
             .as_ref()
@@ -802,18 +848,39 @@ impl Manifest {
         fn at<'v>(row: &'v Value, pointer: Option<&str>) -> Option<&'v Value> {
             row.pointer(pointer?)
         }
-        Ok(rows
+        let windows = rows
             .into_iter()
-            .map(|row| UsageWindow {
+            .map(|(owner, row)| UsageWindow {
                 name: at(row, usage.name.as_deref())
                     .and_then(short_text)
                     .unwrap_or_default(),
+                account: account_name(owner, &usage.account),
                 remaining_percent: at(row, usage.remaining_percent.as_deref())
                     .and_then(percent)
                     .or_else(|| at(row, usage.remaining_fraction.as_deref()).and_then(fraction)),
                 resets_at: at(row, usage.resets_at.as_deref()).and_then(unix_seconds),
             })
-            .collect())
+            .collect();
+        let mut accounts_without_usage: Vec<String> = Vec::new();
+        if let Some(w) = &usage.without_usage {
+            let items = w
+                .lists
+                .iter()
+                .filter_map(|p| doc.pointer(p).and_then(Value::as_array))
+                .flatten();
+            for name in items.filter_map(|item| account_name(item, &w.account)) {
+                if accounts_without_usage.len() == MAX_WITHOUT_USAGE {
+                    break;
+                }
+                if !accounts_without_usage.contains(&name) {
+                    accounts_without_usage.push(name);
+                }
+            }
+        }
+        Ok(UsageRead {
+            windows,
+            accounts_without_usage,
+        })
     }
 
     /// Reads the output of a headless run with `[result]` and `[session]
@@ -879,39 +946,68 @@ impl Manifest {
     }
 }
 
-/// The rows of a usage report. `items` is a JSON pointer in which a part
-/// that is just `*` stands for every item of the list there. The path up
-/// to the first `*` must lead to a list; past it, items that lack the
-/// rest of the path, or where it is not a list, are skipped.
-fn usage_rows<'v>(doc: &'v Value, items: &str) -> Option<Vec<&'v Value>> {
-    let mut values = vec![doc];
-    let mut strict = true;
+/// The rows of a usage report, each with its owner: the item that the
+/// first `*` picked, or the whole report when there is no `*`. `items` is
+/// a JSON pointer in which a part that is just `*` stands for every item
+/// of the list there. The path up to the first `*` must lead to a list;
+/// past it, items that lack the rest of the path, or where it is not a
+/// list, are skipped.
+fn usage_rows<'v>(doc: &'v Value, items: &str) -> Option<Vec<(&'v Value, &'v Value)>> {
+    let mut values = vec![(doc, doc)];
+    let mut first = true;
     let mut path = String::new();
     for part in items.split('/').skip(1) {
         if part == "*" {
-            values = list_items(&values, &path, strict)?;
+            values = list_items(&values, &path, first, first)?;
             path.clear();
-            strict = false;
+            first = false;
         } else {
             path.push('/');
             path.push_str(part);
         }
     }
-    list_items(&values, &path, strict)
+    list_items(&values, &path, first, false)
 }
 
-/// The items of the list at `path` in each value, in order. `strict`: every
-/// value must have a list there.
-fn list_items<'v>(values: &[&'v Value], path: &str, strict: bool) -> Option<Vec<&'v Value>> {
+/// The items of the list at `path` in each value, in order, with their
+/// owners. `strict`: every value must have a list there. `own`: each item
+/// becomes its own owner.
+fn list_items<'v>(
+    values: &[(&'v Value, &'v Value)],
+    path: &str,
+    strict: bool,
+    own: bool,
+) -> Option<Vec<(&'v Value, &'v Value)>> {
     let mut out = Vec::new();
-    for v in values {
+    for &(owner, v) in values {
         match v.pointer(path).and_then(Value::as_array) {
-            Some(list) => out.extend(list),
+            Some(list) => out.extend(
+                list.iter()
+                    .map(|item| (if own { item } else { owner }, item)),
+            ),
             None if strict => return None,
             None => {}
         }
     }
     Some(out)
+}
+
+/// The parts of `item` at `pointers` that are found, joined with ` · `,
+/// as clean display text.
+fn account_name(item: &Value, pointers: &[String]) -> Option<String> {
+    let mut name = String::new();
+    for part in pointers
+        .iter()
+        .filter_map(|p| item.pointer(p))
+        .filter_map(short_text)
+    {
+        if !name.is_empty() {
+            name.push_str(" · ");
+        }
+        name.push_str(&part);
+    }
+    let name = text::clean_line(&name, MAX_ACCOUNT);
+    (!name.is_empty()).then_some(name)
 }
 
 /// A string or a number from untrusted JSON, as clean display text.
@@ -1131,6 +1227,17 @@ fn check_field(kind: &str, f: &str) -> Result<(), String> {
     } else {
         Err(format!("{kind} {f:?}: want a field name"))
     }
+}
+
+/// A short list of JSON pointers, each checked.
+fn check_pointers(kind: &str, list: &[String]) -> Result<(), String> {
+    if list.len() > MAX_USAGE_POINTERS {
+        return Err(format!(
+            "{kind}: at most {MAX_USAGE_POINTERS} pointers, not {}",
+            list.len()
+        ));
+    }
+    list.iter().try_for_each(|p| check_pointer(kind, p))
 }
 
 /// A JSON pointer (RFC 6901): empty, or parts that each start with `/`.
@@ -1728,6 +1835,18 @@ dir_env = "DEMO_AGENT_DIR"
                 "not both",
             ),
             (
+                "[run]\ninteractive = [\"demo\"]\n[usage]\ncommand = [\"demo\"]\naccount = [\"provider\"]\n",
+                "usage.account",
+            ),
+            (
+                "[run]\ninteractive = [\"demo\"]\n[usage]\ncommand = [\"demo\"]\naccount = [\"/a\", \"/b\", \"/c\", \"/d\", \"/e\"]\n",
+                "at most 4 pointers",
+            ),
+            (
+                "[run]\ninteractive = [\"demo\"]\n[usage]\ncommand = [\"demo\"]\n[usage.without_usage]\nlists = [\"accounts\"]\naccount = [\"/email\"]\n",
+                "usage.without_usage.lists",
+            ),
+            (
                 "env = { DECK_PANE = \"p1\" }\n[run]\ninteractive = [\"demo\"]\n",
                 "env name",
             ),
@@ -1842,14 +1961,16 @@ resets_at = "/resets_at"
             {"left": {}}
           ]
         }"#;
-        let rows = m.parse_usage(report).unwrap();
+        let read = m.parse_usage(report).unwrap();
+        assert!(read.accounts_without_usage.is_empty());
         let window = |name: &str, remaining_percent, resets_at| UsageWindow {
             name: name.into(),
+            account: None,
             remaining_percent,
             resets_at,
         };
         assert_eq!(
-            rows,
+            read.windows,
             [
                 window("Gemini Pro [31m(weekly)", Some(62.5), Some(1_797_206_400)),
                 window("Claude and GPT", Some(7.0), Some(1_765_670_400)),
@@ -1890,8 +2011,9 @@ resets_at = "/resets_at"
                 {"label": "B Daily", "amount": {"remainingFraction": 1.5}}
             ]}
         ]}"#;
-        let rows = m.parse_usage(report).unwrap();
-        let got: Vec<(&str, Option<f64>, Option<i64>)> = rows
+        let read = m.parse_usage(report).unwrap();
+        let got: Vec<(&str, Option<f64>, Option<i64>)> = read
+            .windows
             .iter()
             .map(|w| (w.name.as_str(), w.remaining_percent, w.resets_at))
             .collect();
@@ -1903,7 +2025,10 @@ resets_at = "/resets_at"
                 ("B Daily", Some(100.0), None),
             ]
         );
-        assert!(m.parse_usage(r#"{"reports": []}"#).unwrap().is_empty());
+        assert_eq!(
+            m.parse_usage(r#"{"reports": []}"#).unwrap(),
+            UsageRead::default()
+        );
         // The path up to the first `*` must lead to a list.
         for bad in [r#"{"reports": {}}"#, "{}"] {
             let err = m.parse_usage(bad).unwrap_err();
@@ -1922,10 +2047,89 @@ resets_at = "/resets_at"
         let names: Vec<String> = m
             .parse_usage(report)
             .unwrap()
+            .windows
             .into_iter()
             .map(|w| w.name)
             .collect();
         assert_eq!(names, ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn each_window_names_the_account_of_its_report() {
+        let m = usage_demo(
+            "items = \"/a/*/b/*/rows\"\nname = \"/n\"\naccount = [\"/provider\", \"/meta/email\", \"/missing\"]\n",
+        );
+        // The account comes from the item of the first `*`, not the second.
+        let report = r#"{"a": [
+            {"provider": "anthropic", "meta": {"email": "one@example.com"}, "b": [
+                {"provider": "inner", "rows": [{"n": "5 Hour"}, {"n": "7 Day"}]}
+            ]},
+            {"provider": "anthropic", "meta": {"email": "two\u001b[2J@example.com"}, "b": [
+                {"rows": [{"n": "7 Day"}]}
+            ]},
+            {"provider": 7, "b": [{"rows": [{"n": "Daily"}]}]},
+            {"meta": {"email": ""}, "b": [{"rows": [{"n": "Nameless"}]}]}
+        ]}"#;
+        let got: Vec<(String, Option<String>)> = m
+            .parse_usage(report)
+            .unwrap()
+            .windows
+            .into_iter()
+            .map(|w| (w.name, w.account))
+            .collect();
+        let row = |name: &str, account: Option<&str>| (name.to_owned(), account.map(String::from));
+        assert_eq!(
+            got,
+            [
+                row("5 Hour", Some("anthropic · one@example.com")),
+                row("7 Day", Some("anthropic · one@example.com")),
+                row("7 Day", Some("anthropic · two[2J@example.com")),
+                row("Daily", Some("7")),
+                row("Nameless", None),
+            ]
+        );
+
+        // With no `*` the account is read on the whole report.
+        let m = usage_demo("items = \"/quotas\"\nname = \"/n\"\naccount = [\"/user\"]\n");
+        let read = m
+            .parse_usage(r#"{"user": "me", "quotas": [{"n": "weekly"}]}"#)
+            .unwrap();
+        assert_eq!(read.windows[0].account.as_deref(), Some("me"));
+    }
+
+    #[test]
+    fn accounts_without_usage_are_listed_once() {
+        let m = usage_demo(
+            r#"items = "/reports/*/limits"
+name = "/label"
+account = ["/provider", "/metadata/email"]
+[usage.without_usage]
+lists = ["/accountsWithoutUsage", "/disabledCredentials", "/gone"]
+account = ["/provider", "/email"]
+"#,
+        );
+        let empty = r#"{"reports": [], "accountsWithoutUsage": [], "disabledCredentials": [], "capacity": {}}"#;
+        assert_eq!(m.parse_usage(empty).unwrap(), UsageRead::default());
+        let report = r#"{"reports": [],
+            "accountsWithoutUsage": [
+                {"provider": "anthropic", "type": "oauth", "email": "a@example.com"},
+                {"provider": "openai", "type": "api_key"},
+                {"type": "oauth"}
+            ],
+            "disabledCredentials": [
+                {"id": 3, "provider": "anthropic", "email": "a@example.com", "cause": "expired"},
+                {"id": 4, "provider": "anthropic", "email": "b@example.com", "cause": "expired"}
+            ]}"#;
+        let read = m.parse_usage(report).unwrap();
+        assert!(read.windows.is_empty());
+        assert_eq!(
+            read.accounts_without_usage,
+            [
+                "anthropic · a@example.com",
+                "openai",
+                "anthropic · b@example.com"
+            ]
+        );
     }
 
     fn result_demo(format: &str, extra: &str) -> Manifest {

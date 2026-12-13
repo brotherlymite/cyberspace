@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::check;
-use crate::places::{WsPlace, check_folder};
+use crate::places::{WsPlace, check_folder, has_git};
 use crate::repos::BRANCH_PREFIX;
 use crate::work::{
     Ctx, MAX_MESSAGE, fit, path_text, session_key, session_spec, start_daemon, walk,
@@ -308,6 +308,19 @@ struct Laptop {
 }
 
 fn laptop_folder(ctx: &Ctx, repo: &Path, place: &Place) -> Result<Laptop, String> {
+    if !has_git(repo) {
+        // No git: no branches and no worktrees, only the folder itself.
+        return match place {
+            Place::Current => Ok(Laptop {
+                folder: repo.to_path_buf(),
+                branch: None,
+            }),
+            Place::NewWorktree { .. } | Place::Existing { .. } => Err(format!(
+                "{} is not a git repo, so it has no worktrees; start in the folder itself",
+                repo.display()
+            )),
+        };
+    }
     let git = Git::open(repo).map_err(|e| e.to_string())?;
     let branch_of = |git: &Git| git.current_branch().map_err(|e| e.to_string());
     match place {
@@ -337,9 +350,17 @@ fn laptop_folder(ctx: &Ctx, repo: &Path, place: &Place) -> Result<Laptop, String
             slug,
             bring_changes,
         } => {
+            let explain = |e: GitError| match e {
+                GitError::NoCommits => format!(
+                    "the branch checked out in {} has no commits yet, so a new worktree has \
+                     nothing to start from; commit once, or start in the current checkout",
+                    repo.display()
+                ),
+                e => e.to_string(),
+            };
             if *bring_changes {
-                let head = git.head().map_err(|e| e.to_string())?;
-                let base = git.commit(from).map_err(|e| e.to_string())?;
+                let head = git.head().map_err(explain)?;
+                let base = git.commit(from).map_err(explain)?;
                 if head != base {
                     return Err(format!(
                         "your uncommitted changes can only come along to a worktree that starts \
@@ -354,7 +375,7 @@ fn laptop_folder(ctx: &Ctx, repo: &Path, place: &Place) -> Result<Laptop, String
                     base: Some(from.clone()),
                     prefix: BRANCH_PREFIX.to_owned(),
                 })
-                .map_err(|e| e.to_string())?;
+                .map_err(explain)?;
             let folder = fs::canonicalize(&made.path)
                 .map_err(|e| format!("{}: {e}", made.path.display()))?;
             if *bring_changes {
@@ -543,7 +564,8 @@ pub fn remove(ctx: &Ctx, id: &WorkspaceId) -> Result<Removed, String> {
         }
     }
 
-    if let Some(laptop) = laptop.as_deref().filter(|l| l.is_dir()) {
+    // A folder that is not a git repo has no snapshots.
+    if let Some(laptop) = laptop.as_deref().filter(|l| l.is_dir() && has_git(l)) {
         Git::open(laptop)
             .and_then(|g| g.snapshot(laptop, id.as_str()))
             .map_err(|e| format!("the last safety snapshot failed, so nothing was removed: {e}"))?;
@@ -580,6 +602,12 @@ fn remove_worktree(repo: &Path, folder: &Path) -> (bool, Option<String>) {
         return (
             false,
             Some("it is the project's repo folder, which the deck never removes".into()),
+        );
+    }
+    if !has_git(repo) {
+        return (
+            false,
+            Some("the project is not a git repo, so the deck leaves this folder alone".into()),
         );
     }
     let git = match Git::open(repo) {
@@ -719,7 +747,7 @@ mod tests {
                 &pr,
                 &ProjectPlace {
                     repo: repo.clone(),
-                    default_branch: "main".into(),
+                    default_branch: Some("main".into()),
                 },
             )
             .unwrap();
@@ -752,5 +780,82 @@ mod tests {
             "the new workspace went again"
         );
         assert!(ctx.places.workspace(&WorkspaceId::new(1)).is_none());
+    }
+
+    /// Local mode: a repo with no commits yet and a folder that is not a
+    /// git repo both start in the folder itself; a new worktree is refused
+    /// with the reason, and nothing is made for it.
+    #[test]
+    fn a_repo_with_no_commits_and_a_plain_folder_start_in_the_folder_itself() {
+        use crate::places::{Places, ProjectPlace};
+        use crate::work::{Where, testing};
+        use std::sync::{Arc, Mutex};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let fresh = root.join("fresh");
+        fs::create_dir(&fresh).unwrap();
+        testing::git(&fresh, &["init", "-q"]);
+        fs::write(fresh.join("a.txt"), "a\n").unwrap();
+        let notes = root.join("notes");
+        fs::create_dir(&notes).unwrap();
+        fs::write(notes.join("todo.md"), "- x\n").unwrap();
+
+        for (folder, branch) in [(&fresh, Some("main")), (&notes, None)] {
+            let places = Places::new(root.join("record").join(folder.file_name().unwrap()));
+            let pr = ProjectId::new(1);
+            let place = ProjectPlace {
+                repo: folder.clone(),
+                default_branch: branch.map(str::to_owned),
+            };
+            places.save_project(&pr, &place).unwrap();
+            let project = json!({
+                "id": "pr-1", "name": "p", "repo": folder,
+                "default_branch": branch.unwrap_or_default(),
+                "stage": "ready", "created": 1, "updated": 1,
+            });
+            let made = json!({
+                "id": "ws-1", "project": "pr-1", "laptop_folder": folder,
+                "host_folder": folder, "created": 1,
+            });
+            let drafts = Arc::new(Mutex::new(Vec::new()));
+            let heard = Arc::clone(&drafts);
+            let link = testing::link();
+            crate::link::fake_deckd(&link, move |req| match req {
+                Request::ProjectList => Ok(json!([project])),
+                Request::WorkspaceList => Ok(json!([])),
+                Request::WorkspaceCreate(draft) => {
+                    crate::lock(&heard).push(draft.clone());
+                    Ok(made.clone())
+                }
+                other => Err(format!("unexpected {}", other.name())),
+            });
+            let ctx = testing::ctx(link, Where::Local, Err("none".into()), places);
+
+            let worktree = Place::NewWorktree {
+                from: "main".into(),
+                slug: "fix".into(),
+                bring_changes: false,
+            };
+            let err = start(&ctx, &pr, &worktree, None).unwrap_err();
+            let why = if branch.is_some() {
+                "no commits yet"
+            } else {
+                "not a git repo"
+            };
+            assert!(err.contains(why), "{folder:?}: {err}");
+            assert!(crate::lock(&drafts).is_empty(), "{folder:?}");
+
+            let ws = start(&ctx, &pr, &Place::Current, None).unwrap();
+            assert_eq!(Path::new(&ws.laptop_folder), folder.as_path());
+            let drafts = crate::lock(&drafts);
+            assert_eq!(drafts.len(), 1, "{folder:?}");
+            assert_eq!(drafts[0].branch.as_deref(), branch, "{folder:?}");
+            assert_eq!(
+                ctx.places.workspace(&ws.id).map(|w| w.laptop),
+                Some(folder.clone())
+            );
+        }
+        assert!(!root.join("fresh-wt").exists() && !root.join("notes-wt").exists());
     }
 }

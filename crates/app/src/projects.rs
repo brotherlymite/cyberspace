@@ -6,9 +6,15 @@
 //! stream, filtered by the sync rules, into `deck seed-unpack` over ssh),
 //! then Ready. Local mode: Checking, then Ready. The deck installs no
 //! dependencies (SPEC 9.7).
+//!
+//! A project folder may be a repo whose default branch has no commits
+//! yet, or a folder that is not a git repo. Its seed is then empty, and
+//! the first sync of each workspace brings the files. Cancel stops the
+//! stages at once; the project fails with that reason, and Retry starts
+//! it again.
 
 use std::fs::DirBuilder;
-use std::io::{BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -24,15 +30,19 @@ use deck_sync::{
     Policy, PolicyOptions, UserSyncConfig, build_policy, runs_on_laptop, scan_secrets,
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::places::{ProjectPlace, check_repo};
+use crate::places::{ProjectPlace, check_repo, has_git};
 use crate::ssh::{self, Input, Tty};
-use crate::work::{Ctx, MAX_MESSAGE, Remote, ecosystems, fit, path_text, walk};
+use crate::work::{Ctx, MAX_MESSAGE, Remote, Stop, ecosystems, fit, path_text, walk};
 use crate::{host, lock};
 
 /// Streaming a large repo to the host can take a while.
 const SEED_LIMIT: Duration = Duration::from_secs(3600);
+/// How often the window hears how much of the seed was sent.
+const PROGRESS_EVERY: Duration = Duration::from_millis(500);
+/// Why stages that you cancelled stopped.
+const CANCELLED: &str = "You cancelled it. Retry starts it again";
 /// A short command on the host.
 const SHORT: Duration = Duration::from_secs(30);
 /// How long deckd may take to come back as a remote deck.
@@ -48,9 +58,16 @@ const MAX_SORTED: usize = 2000;
 pub struct Preflight {
     pub repo: String,
     pub name: String,
-    pub default_branch: String,
+    /// False for a folder that is not a git repo: it has no branches, and
+    /// its workspaces use the folder itself.
+    pub git: bool,
+    /// The branch the seed is made from; `None` when there is none (not a
+    /// git repo, or a detached `HEAD` and no main branch).
+    pub default_branch: Option<String>,
     /// The tip of the default branch: the commit the seed is made from.
-    pub head_commit: String,
+    /// `None` when there is none, as in a repo with no commits yet: the
+    /// seed is then empty.
+    pub head_commit: Option<String>,
     pub existing: Option<ProjectInfo>,
     #[serde(flatten)]
     pub destination: Destination,
@@ -106,11 +123,21 @@ pub fn preflight(ctx: &Ctx, repo: &Path) -> Result<Preflight, String> {
 
 /// The laptop part of the preflight: no deckd, no network.
 fn inspect(repo: &Path, policy: Option<&Policy>) -> Result<Preflight, String> {
-    let git = Git::open(repo).map_err(|e| e.to_string())?;
-    let default_branch = guess_default_branch(&git)?;
-    let head_commit = git
-        .commit(&branch_ref(&default_branch))
+    let git = has_git(repo)
+        .then(|| Git::open(repo))
+        .transpose()
         .map_err(|e| e.to_string())?;
+    let (default_branch, head_commit) = match &git {
+        Some(git) => {
+            let branch = guess_default_branch(git)?;
+            let commit = match &branch {
+                Some(branch) => tip(git, branch)?,
+                None => None,
+            };
+            (branch, commit)
+        }
+        None => (None, None),
+    };
     let name = repo
         .file_name()
         .map(|n| clean_line(&n.to_string_lossy(), 200))
@@ -119,6 +146,7 @@ fn inspect(repo: &Path, policy: Option<&Policy>) -> Result<Preflight, String> {
     Ok(Preflight {
         repo: path_text(repo)?.to_owned(),
         name,
+        git: git.is_some(),
         default_branch,
         head_commit,
         existing: None,
@@ -175,21 +203,26 @@ fn survey(repo: &Path, policy: &Policy) -> Survey {
     }
 }
 
-/// `main`, `master` or `trunk` when the repo has one, else the branch
-/// checked out.
-fn guess_default_branch(git: &Git) -> Result<String, String> {
+/// `main`, `master` or `trunk` when the repo has one with commits, else
+/// the branch checked out, even when it has no commits yet. `None` with a
+/// detached `HEAD` and none of those: the seed is then empty.
+fn guess_default_branch(git: &Git) -> Result<Option<String>, String> {
     for name in ["main", "master", "trunk"] {
-        if git.commit(&format!("refs/heads/{name}")).is_ok() {
-            return Ok(name.to_owned());
+        if tip(git, name)?.is_some() {
+            return Ok(Some(name.to_owned()));
         }
     }
-    git.current_branch()
+    Ok(git
+        .current_branch()
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| {
-            "the repo has no main or master branch and nothing is checked out: name its \
-             default branch"
-                .to_owned()
-        })
+        .filter(|name| !name.starts_with("refs/") && check_branch(name).is_ok()))
+}
+
+/// The commit at the tip of the local branch `branch`, or `None` when it
+/// has no commits (yet, or any more).
+fn tip(git: &Git, branch: &str) -> Result<Option<String>, String> {
+    git.find_commit(&branch_ref(branch))
+        .map_err(|e| e.to_string())
 }
 
 /// Sort skipped entries into secrets and dependencies (SPEC 9.4, points 2
@@ -291,16 +324,29 @@ impl Step {
 /// the repo you picked and the branch for the seed (SPEC 20.2): later
 /// stages read them from there, never from deckd. An answer from deckd
 /// that names another folder is refused.
-pub fn setup(ctx: &Ctx, repo: &Path, name: &str, branch: &str) -> Result<ProjectInfo, String> {
-    check_branch(branch).map_err(|e| e.to_string())?;
+pub fn setup(
+    ctx: &Ctx,
+    repo: &Path,
+    name: &str,
+    branch: Option<&str>,
+) -> Result<ProjectInfo, String> {
+    if let Some(branch) = branch {
+        check_branch(branch).map_err(|e| e.to_string())?;
+    }
     let repo = check_repo(repo)?;
+    if branch.is_some() && !has_git(&repo) {
+        return Err(format!(
+            "{} is not a git repo, so it has no default branch",
+            repo.display()
+        ));
+    }
     let list: Vec<ProjectInfo> = ctx.call(Request::ProjectList)?;
     let project: ProjectInfo = match list.into_iter().find(|p| Path::new(&p.repo) == repo) {
         Some(p) => p,
         None => ctx.call(Request::ProjectAdd(ProjectDraft {
             name: name.to_owned(),
             repo: path_text(&repo)?.to_owned(),
-            default_branch: branch.to_owned(),
+            default_branch: branch.unwrap_or_default().to_owned(),
         }))?,
     };
     if Path::new(&project.repo) != repo {
@@ -312,7 +358,7 @@ pub fn setup(ctx: &Ctx, repo: &Path, name: &str, branch: &str) -> Result<Project
     }
     let place = ProjectPlace {
         repo,
-        default_branch: branch.to_owned(),
+        default_branch: branch.map(str::to_owned),
     };
     ctx.places.save_project(&project.id, &place)?;
     let from = match project.stage {
@@ -359,6 +405,75 @@ pub fn find(ctx: &Ctx, id: &ProjectId) -> Result<ProjectInfo, String> {
         .ok_or_else(|| format!("no project {id}"))
 }
 
+/// Stop the stages that run for the project. A seed stops at once: ssh
+/// and git are killed, and the host keeps its old seed. A check stops
+/// after its current step. The project then fails with "you cancelled
+/// it", and Retry starts that stage again. A project left in Added,
+/// Checking or Seeding with nothing running, as when the app stopped
+/// during it, goes to Error the same way.
+pub fn cancel(ctx: &Ctx, id: &ProjectId) -> Result<ProjectInfo, String> {
+    let running = lock(&ctx.shared.stops).get(id.as_str()).cloned();
+    if let Some(stop) = running {
+        stop.stop();
+        return find(ctx, id);
+    }
+    let _running = ctx
+        .shared
+        .runs
+        .claim(id.as_str(), "cancelling the project stages")?;
+    let project = find(ctx, id)?;
+    let step = match project.stage {
+        // Added with nothing running: the app stopped before Checking.
+        ProjectStage::Added | ProjectStage::Checking => Step::Checking,
+        ProjectStage::Seeding => Step::Seeding,
+        stage => {
+            return Err(format!(
+                "nothing runs for {id} (its stage is {stage:?}); there is nothing to cancel"
+            ));
+        }
+    };
+    lock(&ctx.shared.failed).insert(id.as_str().to_owned(), step.stage());
+    set(
+        ctx,
+        id,
+        ProjectStage::Error,
+        Some(CANCELLED.to_owned()),
+        None,
+        None,
+    )
+}
+
+/// A project's [`Stop`], listed in `Shared::stops` while its stages run.
+struct Listed {
+    ctx: Ctx,
+    key: String,
+}
+
+impl Listed {
+    fn new(ctx: &Ctx, id: &ProjectId, stop: &Stop) -> Listed {
+        lock(&ctx.shared.stops).insert(id.as_str().to_owned(), stop.clone());
+        Listed {
+            ctx: ctx.clone(),
+            key: id.as_str().to_owned(),
+        }
+    }
+}
+
+impl Drop for Listed {
+    fn drop(&mut self) {
+        lock(&self.ctx.shared.stops).remove(&self.key);
+    }
+}
+
+/// Fails with [`CANCELLED`] once `stop` was asked.
+fn go_on(stop: &Stop) -> Result<(), String> {
+    if stop.stopped() {
+        Err(CANCELLED.to_owned())
+    } else {
+        Ok(())
+    }
+}
+
 fn failed_step(ctx: &Ctx, id: &ProjectId) -> Step {
     let failed = lock(&ctx.shared.failed).get(id.as_str()).copied();
     match failed {
@@ -377,13 +492,17 @@ fn launch(
         .shared
         .runs
         .claim(project.id.as_str(), "the project stages")?;
+    let stop = Stop::default();
+    let listed = Listed::new(ctx, &project.id, &stop);
     let work = ctx.clone();
     let p = project.clone();
     thread::Builder::new()
         .name("project-stages".into())
         .spawn(move || {
+            // The stop leaves the list before the claim ends.
             let _running = running;
-            run(&work, &p, &place, from);
+            let _listed = listed;
+            run(&work, &p, &place, from, &stop);
         })
         .map_err(|e| format!("could not start a thread: {e}"))?;
     Ok(project)
@@ -399,11 +518,11 @@ fn for_deckd(why: &str, repo: &Path) -> String {
     text
 }
 
-/// Run the stages from `from` to Ready. A failure moves the project to
-/// Error with the reason, and Retry starts at the failed stage.
-fn run(ctx: &Ctx, project: &ProjectInfo, place: &ProjectPlace, from: Step) {
+/// Run the stages from `from` to Ready. A failure, or a cancel, moves the
+/// project to Error with the reason, and Retry starts at the failed stage.
+fn run(ctx: &Ctx, project: &ProjectInfo, place: &ProjectPlace, from: Step, stop: &Stop) {
     let id = project.id.as_str();
-    match stages(ctx, project, place, from) {
+    match stages(ctx, project, place, from, stop) {
         Ok(()) => {
             lock(&ctx.shared.failed).remove(id);
         }
@@ -428,6 +547,7 @@ fn stages(
     project: &ProjectInfo,
     place: &ProjectPlace,
     from: Step,
+    stop: &Stop,
 ) -> Result<(), (Step, String)> {
     let id = &project.id;
     let fail = |step: Step| move |why: String| (step, why);
@@ -444,14 +564,15 @@ fn stages(
     let mut found = None;
     if step == Step::Checking {
         set(ctx, id, ProjectStage::Checking, None, None, None).map_err(fail(step))?;
-        found = Some(check(ctx, place).map_err(fail(step))?);
+        found = Some(check(ctx, place, stop).map_err(fail(step))?);
     }
     let mut seed_commit = None;
     if let Some(remote) = ctx.remote() {
         step = Step::Seeding;
+        go_on(stop).map_err(fail(step))?;
         set(ctx, id, ProjectStage::Seeding, None, None, found.take()).map_err(fail(step))?;
         let policy = ctx.policy(repo, repo).map_err(fail(step))?;
-        seed_commit = Some(seed(remote, id, place, &policy).map_err(fail(step))?);
+        seed_commit = seed(ctx, remote, id, place, &policy, stop).map_err(fail(step))?;
     }
     set(ctx, id, ProjectStage::Ready, None, seed_commit, found).map_err(fail(step))?;
     Ok(())
@@ -474,32 +595,30 @@ fn set(
     }))
 }
 
-/// Both modes need the repo and its default branch. Only a VPS needs
+/// Both modes need the project folder. Its default branch may have no
+/// commits (yet, or any more): the seed is then empty. Only a VPS needs
 /// sync rules, Mutagen and a remote deck.
-fn check(ctx: &Ctx, place: &ProjectPlace) -> Result<Vec<String>, String> {
+fn check(ctx: &Ctx, place: &ProjectPlace, stop: &Stop) -> Result<Vec<String>, String> {
     let repo = check_repo(&place.repo)?;
-    let git = Git::open(&repo).map_err(|e| e.to_string())?;
-    git.commit(&branch_ref(&place.default_branch))
-        .map_err(|e| {
-            format!(
-                "the default branch {}: {e}",
-                clean_line(&place.default_branch, 100)
-            )
-        })?;
+    if let Some(branch) = &place.default_branch {
+        check_branch(branch).map_err(|e| e.to_string())?;
+    }
     let Some(remote) = ctx.remote() else {
         return Ok(Vec::new());
     };
     let policy = ctx.policy(&repo, &repo)?;
     remote.sync_host.as_ref().map_err(Clone::clone)?;
     ctx.mutagen()?;
-    remote_host_mode(ctx, remote)?;
+    go_on(stop)?;
+    remote_host_mode(ctx, remote, stop)?;
     Ok(ecosystems(&policy))
 }
 
 /// deckd keeps seeds only as a remote deck (`[host] remote = true` in its
 /// config). Set it with `deck host-mode remote` and restart deckd, which
-/// reads it only when it starts; the link starts it again.
-fn remote_host_mode(ctx: &Ctx, remote: &Remote) -> Result<(), String> {
+/// reads it only when it starts; the link starts it again. A cancel ends
+/// the wait for deckd.
+fn remote_host_mode(ctx: &Ctx, remote: &Remote, stop: &Stop) -> Result<(), String> {
     let info: HostInfo = ctx.call(Request::HostInfo)?;
     if info.remote {
         return Ok(());
@@ -523,6 +642,7 @@ fn remote_host_mode(ctx: &Ctx, remote: &Remote) -> Result<(), String> {
                 remote.target.host
             ));
         }
+        go_on(stop)?;
         thread::sleep(Duration::from_millis(200));
     }
 }
@@ -534,40 +654,62 @@ fn branch_ref(branch: &str) -> String {
 }
 
 /// Seeding: stream the default branch tip, minus what never syncs, into
-/// `deck seed-unpack` on the host. Returns the commit. Only
-/// `refs/heads/<branch>` of the recorded repo is read.
-fn seed(
+/// `deck seed-unpack` on the host. Returns the commit, or `None` for an
+/// empty seed: a folder that is not a git repo, or a default branch with
+/// no commits (yet, or any more), seeds an empty folder, and the first
+/// sync of each workspace brings its files. Only `refs/heads/<branch>` of
+/// the recorded repo is read. The window hears how many bytes went out;
+/// `stop` kills ssh and git at once.
+pub(crate) fn seed(
+    ctx: &Ctx,
     remote: &Remote,
     id: &ProjectId,
     place: &ProjectPlace,
     policy: &Policy,
-) -> Result<String, String> {
-    check_branch(&place.default_branch).map_err(|e| e.to_string())?;
-    let git = Git::open(&check_repo(&place.repo)?).map_err(|e| e.to_string())?;
-    let commit = git
-        .commit(&branch_ref(&place.default_branch))
-        .map_err(|e| e.to_string())?;
-    let argv = [
+    stop: &Stop,
+) -> Result<Option<String>, String> {
+    let repo = check_repo(&place.repo)?;
+    let source = match &place.default_branch {
+        Some(branch) if has_git(&repo) => {
+            check_branch(branch).map_err(|e| e.to_string())?;
+            let git = Git::open(&repo).map_err(|e| e.to_string())?;
+            tip(&git, branch)?.map(|commit| (git, commit))
+        }
+        _ => None,
+    };
+    let commit = source.as_ref().map(|(_, commit)| commit.as_str());
+    let mut argv = vec![
         remote.deck.as_str(),
         "seed-unpack",
         "--project",
         id.as_str(),
-        "--commit",
-        commit.as_str(),
     ];
+    argv.extend(commit.into_iter().flat_map(|c| ["--commit", c]));
     let command = remote.target.command(Tty::No, &argv)?;
-    let (ran, sent) = ssh::run_feeding(command, SEED_LIMIT, |stdin| {
-        let mut out = BufWriter::with_capacity(256 * 1024, stdin);
-        let summary = git
-            .seed_archive(&commit, |p, d| !policy.is_ignored(p, d), &mut out)
-            .map_err(|e| e.to_string())?;
+    let (ran, sent) = ssh::run_feeding(command, SEED_LIMIT, stop, |stdin| {
+        let sending = Sending {
+            out: stdin,
+            ctx,
+            id,
+            stop,
+            sent: 0,
+            told: None,
+        };
+        let mut out = BufWriter::with_capacity(256 * 1024, sending);
+        match &source {
+            Some((git, commit)) => git
+                .seed_archive(commit, |p, d| !policy.is_ignored(p, d), &mut out)
+                .map(drop)
+                .map_err(|e| e.to_string())?,
+            None => deck_sync::empty_seed(&mut out).map_err(|e| e.to_string())?,
+        }
         out.flush()
-            .map_err(|e| format!("could not send the seed: {e}"))?;
-        Ok(summary)
+            .map_err(|e| format!("could not send the seed: {e}"))
     })?;
+    go_on(stop)?;
     let host = &remote.target.host;
     match ran.code {
-        Some(0) => sent.map(|_| commit),
+        Some(0) => sent.map(|()| commit.map(str::to_owned)),
         Some(255) => Err(ssh::explain(host, &ran.stderr)),
         code => {
             let said = ran
@@ -583,6 +725,42 @@ fn seed(
                 });
             Err(format!("deck seed-unpack failed on {host}: {said}"))
         }
+    }
+}
+
+/// The seed on its way into ssh. It tells the window how many bytes went
+/// out, and fails once the stages are cancelled, which stops git too.
+struct Sending<'a, W> {
+    out: W,
+    ctx: &'a Ctx,
+    id: &'a ProjectId,
+    stop: &'a Stop,
+    sent: u64,
+    /// When the window last heard; the first write tells it at once.
+    told: Option<Instant>,
+}
+
+impl<W: Write> Write for Sending<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.stop.stopped() {
+            return Err(io::Error::other("the seed was cancelled"));
+        }
+        let n = self.out.write(buf)?;
+        self.sent = self
+            .sent
+            .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if self.told.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) {
+            self.told = Some(Instant::now());
+            self.ctx.emit(
+                "project_progress",
+                json!({ "project": self.id, "sent": self.sent }),
+            );
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
     }
 }
 
@@ -649,8 +827,9 @@ mod tests {
         let policy = build_policy(&repo, &PolicyOptions::default()).unwrap();
         let preflight = inspect(&repo, Some(&policy)).unwrap();
         assert_eq!(preflight.name, "shop");
-        assert_eq!(preflight.default_branch, "main");
-        assert_eq!(preflight.head_commit.len(), 40);
+        assert!(preflight.git);
+        assert_eq!(preflight.default_branch.as_deref(), Some("main"));
+        assert_eq!(preflight.head_commit.as_ref().map(String::len), Some(40));
         assert!(preflight.existing.is_none());
         let wire = serde_json::to_value(&preflight).unwrap();
         assert_eq!(wire["mode"], "remote");
@@ -706,9 +885,77 @@ mod tests {
             repo,
             default_branch: report.default_branch,
         };
-        assert!(check(&ctx, &place).unwrap().is_empty());
-        place.default_branch = "missing".into();
-        assert!(check(&ctx, &place).unwrap_err().contains("missing"));
+        let stop = Stop::default();
+        assert!(check(&ctx, &place, &stop).unwrap().is_empty());
+        // A branch with no commits (any more) only makes the seed empty.
+        place.default_branch = Some("gone".into());
+        assert!(check(&ctx, &place, &stop).is_ok());
+        place.default_branch = Some("-x".into());
+        assert!(check(&ctx, &place, &stop).is_err());
+    }
+
+    #[test]
+    fn a_repo_with_no_commits_and_a_plain_folder_have_an_empty_seed() {
+        use crate::places::Places;
+        use crate::work::{Where, testing};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let ctx = testing::ctx(
+            testing::link(),
+            Where::Local,
+            Err("no Mutagen".into()),
+            Places::new(root.join("record")),
+        );
+        let stop = Stop::default();
+
+        // `git init`, files, no commit: the bad base of a seed before.
+        let fresh = root.join("fresh");
+        fs::create_dir(&fresh).unwrap();
+        git(&fresh, &["init", "-q"]);
+        write(&fresh, "a.txt", "a\n");
+        write(&fresh, "b.txt", "b\n");
+        git(&fresh, &["add", "b.txt"]);
+        let report = inspect(&fresh, None).unwrap();
+        assert!(report.git);
+        assert_eq!(report.default_branch.as_deref(), Some("main"));
+        assert_eq!(report.head_commit, None);
+        let place = ProjectPlace {
+            repo: fresh,
+            default_branch: report.default_branch,
+        };
+        assert!(check(&ctx, &place, &stop).is_ok());
+
+        // A folder that is not a git repo.
+        let notes = root.join("notes");
+        write(&notes, "todo.md", "- x\n");
+        write(&notes, ".env", "TOKEN=x\n");
+        let policy = build_policy(&notes, &PolicyOptions::default()).unwrap();
+        let report = inspect(&notes, Some(&policy)).unwrap();
+        assert!(!report.git);
+        assert_eq!((report.default_branch, report.head_commit), (None, None));
+        let Destination::Remote(survey) = report.destination else {
+            panic!("expected the VPS survey");
+        };
+        assert_eq!(survey.files, 1, "{survey:?}");
+        assert_eq!(survey.stays_home.secrets, [".env"]);
+        let place = ProjectPlace {
+            repo: notes.clone(),
+            default_branch: None,
+        };
+        assert!(check(&ctx, &place, &stop).is_ok());
+        assert!(ctx.policy(&notes, &notes).is_ok());
+
+        // A detached HEAD with no main branch has no branch to seed from.
+        let detached = root.join("detached");
+        fs::create_dir(&detached).unwrap();
+        git(&detached, &["init", "-q", "-b", "work"]);
+        write(&detached, "a.txt", "a\n");
+        git(&detached, &["add", "a.txt"]);
+        git(&detached, &["commit", "-q", "-m", "first"]);
+        git(&detached, &["checkout", "-q", "--detach"]);
+        let report = inspect(&detached, None).unwrap();
+        assert_eq!((report.default_branch, report.head_commit), (None, None));
     }
 
     #[test]
@@ -720,8 +967,14 @@ mod tests {
         git(repo, &["add", "a.txt"]);
         git(repo, &["commit", "-q", "-m", "first"]);
         let git_repo = Git::open(repo).unwrap();
-        assert_eq!(guess_default_branch(&git_repo).unwrap(), "develop");
+        assert_eq!(
+            guess_default_branch(&git_repo).unwrap().as_deref(),
+            Some("develop")
+        );
         git(repo, &["branch", "master"]);
-        assert_eq!(guess_default_branch(&git_repo).unwrap(), "master");
+        assert_eq!(
+            guess_default_branch(&git_repo).unwrap().as_deref(),
+            Some("master")
+        );
     }
 }

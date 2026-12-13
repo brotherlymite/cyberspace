@@ -118,13 +118,10 @@ pub fn existing_dir(raw: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-/// A folder that holds a git repo or worktree (it has a `.git` entry).
-pub fn repo_dir(raw: &str) -> Result<PathBuf, String> {
-    let dir = existing_dir(raw)?;
-    if std::fs::symlink_metadata(dir.join(".git")).is_err() {
-        return Err(format!("{raw} is not a git repo"));
-    }
-    Ok(dir)
+/// A project folder: the top folder of a git repo or worktree, or a folder
+/// that is not a git repo (`places::check_repo`).
+pub fn project_dir(raw: &str) -> Result<PathBuf, String> {
+    crate::places::check_repo(&existing_dir(raw)?)
 }
 
 /// A task or worktree title, with the same rules deckd uses for pane titles.
@@ -414,13 +411,17 @@ mod tests {
     }
 
     #[test]
-    fn a_repo_folder_needs_git() {
+    fn a_project_folder_may_be_a_plain_folder_but_not_a_broken_repo() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_str().unwrap();
-        assert!(repo_dir(dir).unwrap_err().contains("not a git repo"));
-        // A worktree has a .git file instead of a folder.
+        assert!(project_dir(dir).is_ok());
+        // A worktree's .git file that points nowhere.
         std::fs::write(tmp.path().join(".git"), "gitdir: /elsewhere\n").unwrap();
-        assert!(repo_dir(dir).is_ok());
+        assert!(
+            project_dir(dir)
+                .unwrap_err()
+                .contains("not the top folder of a git repo")
+        );
     }
 
     #[test]

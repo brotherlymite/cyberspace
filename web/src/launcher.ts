@@ -11,13 +11,14 @@ import { fuzzyFilter } from './fuzzy.ts';
 import { folderNotice, scanRepos, type FolderChange } from './repos.ts';
 import { fold, tip } from './ui.ts';
 import type { Store } from './store.ts';
-import { baseName, cleanLine, isSlug, MAX_SLUG, slugify, tildify } from './text.ts';
+import { baseName, cleanLine, isSlug, MAX_SLUG, sizeText, slugify, tildify } from './text.ts';
 import type {
   HarnessInfo,
   PaneInfo,
   Place,
   ProjectId,
   ProjectInfo,
+  ProjectProgress,
   RepoInfo,
   RepoStatus,
   Request,
@@ -119,6 +120,10 @@ export class Launcher {
   /** The project a start runs for, and the stage events it got. */
   private starting: ProjectId | null = null;
   private events: StageEvent[] = [];
+  /** Bytes of each project's seed sent so far, while it seeds. */
+  private readonly sent = new Map<ProjectId, number>();
+  /** Projects whose stages you asked to cancel, until the answer comes. */
+  private readonly cancelling = new Set<ProjectId>();
   private readonly host: LauncherHost;
 
   constructor(host: LauncherHost) {
@@ -192,6 +197,12 @@ export class Launcher {
     if (this.starting !== e.project) return;
     this.events.push(e);
     this.drawStages();
+  }
+
+  /** A `project_progress` event: how much of the seed went to the host. */
+  onProgress(e: ProjectProgress): void {
+    this.sent.set(e.project, e.sent);
+    if (this.dialog.open && this.entry()?.project?.id === e.project) this.drawProject();
   }
 
   private placeRadios(): HTMLInputElement[] {
@@ -303,7 +314,7 @@ export class Launcher {
             on: { click: () => this.select(e.path) },
           },
           h('span', { class: 'repo-name', text: cleanLine(e.name, 80) }),
-          e.project ? stageChip(e.project.stage) : h('span', { class: 'stage-chip', data: { stage: 'none' }, text: 'repo' }),
+          e.project ? stageChip(e.project.stage) : h('span', { class: 'stage-chip', data: { stage: 'none' }, text: e.repo?.git === false ? 'folder' : 'repo' }),
           e.repo?.branch ? h('span', { class: 'repo-branch', text: cleanLine(e.repo.branch, 60) }) : h('span'),
           h('span', { class: 'repo-path', text: tildify(e.path, this.host.home) }),
         ),
@@ -343,7 +354,10 @@ export class Launcher {
     const ready = p?.stage === 'ready';
     this.steps.hidden = !ready;
     this.start.hidden = !ready;
-    const sig = JSON.stringify([e?.path, p, this.host.linked]);
+    const seeding = p?.stage === 'seeding';
+    const sent = p && seeding ? this.sent.get(p.id) : undefined;
+    const cancelling = p !== null && this.cancelling.has(p.id);
+    const sig = JSON.stringify([e?.path, p, this.host.linked, sent, cancelling]);
     if (sig === this.boxSig) return;
     this.boxSig = sig;
     this.projBox.hidden = !e || ready;
@@ -374,9 +388,10 @@ export class Launcher {
       return;
     }
     const failed = p.stage === 'error';
+    const progress = sent === undefined ? '' : ` ${sizeText(sent)} sent so far.`;
     fill(
       this.projBox,
-      h('p', { class: 'proj-text' }, stageChip(p.stage), failed ? ' A stage failed.' : ' Getting ready…'),
+      h('p', { class: 'proj-text' }, stageChip(p.stage), failed ? ' A stage failed.' : ` Getting ready…${progress}`),
       failed && p.error ? h('p', { class: 'proj-error', text: cleanLine(p.error, 500) }) : null,
       failed
         ? h('div', { class: 'tp-row' }, h('button', {
@@ -386,8 +401,30 @@ export class Launcher {
             attrs: { type: 'button', disabled: !this.host.linked },
             on: { click: () => void this.retry(p) },
           }))
-        : null,
+        : h('div', { class: 'tp-row' }, h('button', {
+            class: 'btn btn-small',
+            text: cancelling ? 'Cancelling…' : 'Cancel',
+            title: seeding ? 'Stop copying the project to the host; Retry starts it again' : 'Stop the stages; Retry starts them again',
+            attrs: { type: 'button', disabled: !this.host.linked || cancelling },
+            on: { click: () => void this.cancelProject(p) },
+          })),
     );
+  }
+
+  private async cancelProject(p: ProjectInfo): Promise<void> {
+    this.error.textContent = '';
+    this.cancelling.add(p.id);
+    this.drawProject();
+    try {
+      this.host.store.upsertProject(parseProjectInfo(await invoke('project_cancel', { project: p.id })));
+    } catch (e) {
+      this.error.textContent = `Could not cancel: ${cleanLine(errorText(e), 300)}`;
+    } finally {
+      this.cancelling.delete(p.id);
+      this.sent.delete(p.id);
+    }
+    this.boxSig = '';
+    this.filter();
   }
 
   private async addProject(path: string): Promise<void> {
@@ -400,6 +437,7 @@ export class Launcher {
 
   private async retry(p: ProjectInfo): Promise<void> {
     this.error.textContent = '';
+    this.sent.delete(p.id);
     try {
       this.host.store.upsertProject(parseProjectInfo(await invoke('project_retry', { project: p.id })));
     } catch (e) {
@@ -416,8 +454,10 @@ export class Launcher {
       if (this.selected !== path) return;
       this.status = status;
       const inUse = this.host.store.checkoutInUse(path, this.host.remote);
-      if (!this.placeTouched) this.setPlace(inUse ? 'new_worktree' : 'current');
-      if (!this.placeTouched && inUse) this.placeWhy = 'in use, so a new worktree';
+      // Only a repo with commits can make a new worktree.
+      const worktree = inUse && status.kind === 'git';
+      if (!this.placeTouched) this.setPlace(worktree ? 'new_worktree' : 'current');
+      if (!this.placeTouched && inUse) this.placeWhy = worktree ? 'in use, so a new worktree' : 'in use by another agent';
     } catch (e) {
       if (this.selected !== path) return;
       this.placeWhy = `could not read git status: ${cleanLine(errorText(e), 300)}`;
@@ -434,8 +474,13 @@ export class Launcher {
     const e = this.entry();
     const branch = this.branch();
     const s = this.status;
-    this.placeCurrent.textContent = 'Current';
-    this.placeNote.textContent = [branch ? cleanLine(branch, 60) : '', s ? `${s.changed} changed, ${s.untracked} new` : '', this.placeWhy].filter(Boolean).join(' · ');
+    const kind = s?.kind ?? 'git';
+    this.placeCurrent.textContent = kind === 'folder' ? 'The folder' : 'Current';
+    const facts =
+      kind === 'folder'
+        ? ['not a git repo: no worktrees']
+        : [branch ? cleanLine(branch, 60) : '', kind === 'no_commits' ? 'no commits yet' : '', s ? `${s.changed} changed, ${s.untracked} new` : ''];
+    this.placeNote.textContent = [...facts, this.placeWhy].filter(Boolean).join(' · ');
 
     // New worktree: from the current branch (or commit) or the default branch.
     const keep = this.from.value;
@@ -450,6 +495,10 @@ export class Launcher {
     this.bring.disabled = !fromCurrent || !dirty;
     if (this.bring.disabled) this.bring.checked = false;
     this.placeWorktree.textContent = 'New worktree';
+    // A new branch needs a commit to start from.
+    const worktreeRadio = this.placeRadios().find((r) => r.value === 'new_worktree');
+    if (worktreeRadio) worktreeRadio.disabled = kind !== 'git';
+    if (kind !== 'git' && this.placeKind === 'new_worktree') this.setPlace('current');
     this.worktreeOpts.hidden = this.placeKind !== 'new_worktree';
 
     // Existing worktree: every worktree of the repo but the main folder.

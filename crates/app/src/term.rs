@@ -4,7 +4,8 @@
 //! changes of the PTY on to the host. A host terminal of the setup runs a
 //! few ssh commands one after another as one terminal, so you can answer
 //! sudo in it. A laptop terminal runs your login shell itself: no pane,
-//! no tmux, so it ends with the window.
+//! no tmux, so it ends with the app (the window starts a new one in its
+//! place at the next start).
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};

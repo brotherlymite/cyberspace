@@ -372,7 +372,7 @@ async fn repos_scan(app: State<'_, App>) -> Result<repos::RepoScan, String> {
 
 #[tauri::command]
 async fn repo_status(path: String) -> Result<RepoStatus, String> {
-    blocking(move || repos::status(&check::repo_dir(&path)?)).await
+    blocking(move || repos::status(&check::project_dir(&path)?)).await
 }
 
 /// What taking `repo` in as a project means (SPEC 10.2, Checking). Reads
@@ -383,7 +383,7 @@ async fn project_preflight(
     repo: String,
 ) -> Result<projects::Preflight, String> {
     with_ctx(&app, move |ctx| {
-        projects::preflight(ctx, &check::repo_dir(&repo)?)
+        projects::preflight(ctx, &check::project_dir(&repo)?)
     })
     .await
 }
@@ -395,12 +395,12 @@ async fn project_setup(
     app: State<'_, App>,
     repo: String,
     name: String,
-    default_branch: String,
+    default_branch: Option<String>,
 ) -> Result<ProjectInfo, String> {
     with_ctx(&app, move |ctx| {
-        let repo = check::repo_dir(&repo)?;
+        let repo = check::project_dir(&repo)?;
         let name = check::title(&name)?;
-        projects::setup(ctx, &repo, &name, default_branch.trim())
+        projects::setup(ctx, &repo, &name, given(default_branch).as_deref())
     })
     .await
 }
@@ -409,6 +409,17 @@ async fn project_setup(
 async fn project_retry(app: State<'_, App>, project: String) -> Result<ProjectInfo, String> {
     with_ctx(&app, move |ctx| {
         projects::retry(ctx, &project_id(&project)?)
+    })
+    .await
+}
+
+/// Stop the stages that run for `project` (a stuck seed, for one). A
+/// project left in Checking or Seeding with nothing running, as after the
+/// app stopped, goes to Error, so Retry can start it again.
+#[tauri::command]
+async fn project_cancel(app: State<'_, App>, project: String) -> Result<ProjectInfo, String> {
+    with_ctx(&app, move |ctx| {
+        projects::cancel(ctx, &project_id(&project)?)
     })
     .await
 }
@@ -726,11 +737,11 @@ async fn host_terminal(
     .await
 }
 
-/// A plain terminal on the laptop: your login shell (`$SHELL -l`) in a local
-/// PTY, in your home folder, with the login PATH. The app starts it directly
-/// so macOS can attribute file access to this window rather than an old
-/// tmux server. It ends with the window. Returns a terminal id; its output
-/// and end come like those of `term_open`.
+/// A plain terminal on the laptop in remote mode: your login shell
+/// (`$SHELL -l`) in a local PTY, in your home folder, with the login PATH.
+/// There is no tmux on the laptop to keep it, so it ends with the app; the
+/// window keeps its tile and starts a new shell there at its next start.
+/// Returns a terminal id; its output and end come like those of `term_open`.
 #[tauri::command]
 async fn local_terminal(
     app: State<'_, App>,
@@ -842,6 +853,15 @@ async fn host_restore(app: State<'_, App>, name: String) -> Result<String, Strin
     done
 }
 
+/// The number of this run of the app (53 bits, never 0), the same for each
+/// link try.
+#[cfg(target_os = "macos")]
+static APP_RUN: std::sync::LazyLock<Result<u64, String>> = std::sync::LazyLock::new(|| {
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|e| format!("no random bytes for the app run id: {e}"))?;
+    Ok((u64::from_le_bytes(b) & ((1 << 53) - 1)).max(1))
+});
+
 /// How the link starts: `deck attach` with the login PATH, or ssh running
 /// it on the host. Runs on the link thread before each try.
 fn launch(home: &Path) -> Result<Launch, String> {
@@ -851,9 +871,13 @@ fn launch(home: &Path) -> Result<Launch, String> {
         Place::Local => {
             let mut command = std::process::Command::new(deckbin::locate()?);
             command.arg("attach").env("PATH", &login.path);
-            // New local panes need this app's macOS folder permissions.
+            // New local panes need this app run's macOS folder access:
+            // deck attach starts a tmux server for the run (SPEC 12).
             #[cfg(target_os = "macos")]
-            command.env("DECK_LOCAL_APP", "1");
+            command.env(
+                "DECK_LOCAL_APP",
+                APP_RUN.as_ref().map_err(Clone::clone)?.to_string(),
+            );
             Ok(Launch {
                 command,
                 note,
@@ -895,6 +919,7 @@ fn main() -> ExitCode {
             project_preflight,
             project_setup,
             project_retry,
+            project_cancel,
             project_remove,
             workspace_start,
             workspace_remove,

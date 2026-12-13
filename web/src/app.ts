@@ -51,6 +51,7 @@ import type {
   AppInfo,
   EventFrame,
   HostInfo,
+  LaptopTerm,
   LinkState,
   LinkStateName,
   ManagerMessage,
@@ -76,6 +77,7 @@ import {
   parseEventFrame,
   parseHostInfo,
   parseInstalledVersion,
+  parseLaptopTerms,
   parseLinkState,
   parseLoginProviders,
   parseManagerHistory,
@@ -87,6 +89,7 @@ import {
   parseQueue,
   parseScheduleList,
   parseSnapshot,
+  parseProjectProgress,
   parseStageEvent,
   parseSyncAlert,
   parseSyncEvent,
@@ -105,6 +108,8 @@ const MAX_WIRE_NOTES = 100;
 const CROWDED = 12;
 /** Where the window keeps its walls, for each place the panes run. */
 const WALLS_KEY = 'cyberspace.walls';
+/** Where the window keeps its laptop terminals, to open them again at its next start (SPEC 8.3). */
+const LAPTOP_KEY = 'cyberspace.laptop-terminals';
 
 type View = 'wall' | 'focus';
 
@@ -184,8 +189,10 @@ export class App {
   private readonly dock: Dock;
   private readonly launcher: Launcher;
   private readonly taskPick: TaskPicker;
-  /** Laptop terminals opened in this window so far; it numbers the next one. */
+  /** The number of the last laptop terminal; the next one gets the number after it. */
   private localCount = 0;
+  /** Laptop terminals brought back from the last run: their shells are new ones. */
+  private readonly restored = new Set<PaneId>();
   private readonly tasks: TasksScreen;
   private readonly settings: SettingsScreen;
   private readonly preflight: PreflightDialog;
@@ -314,6 +321,7 @@ export class App {
       () => this.focusedView()?.send('\u0000'),
     );
     this.bindChrome();
+    this.restoreLaptopTerms();
   }
 
   // ---- facts the views read ----
@@ -387,6 +395,10 @@ export class App {
     await listen('workspace_stage', (raw) => {
       const e = this.parsePushed('workspace stage', raw, parseStageEvent);
       if (e) this.onStage(e);
+    });
+    await listen('project_progress', (raw) => {
+      const e = this.parsePushed('project progress', raw, parseProjectProgress);
+      if (e) this.launcher.onProgress(e);
     });
     await listen('sync', (raw) => {
       if (!this.remote) return;
@@ -1340,7 +1352,7 @@ export class App {
   private saveWalls(): void {
     if (this.wallsKey === null) return;
     try {
-      window.localStorage.setItem(this.wallsKey, JSON.stringify(this.walls.toJSON((id) => !isLocalPane(id))));
+      window.localStorage.setItem(this.wallsKey, JSON.stringify(this.walls.toJSON()));
     } catch (e) {
       this.noteOnce(`The walls could not be saved: ${errorText(e)}`);
     }
@@ -1522,22 +1534,49 @@ export class App {
     if (error !== undefined) this.dock.log({ text: `The laptop terminal did not start: ${cleanLine(error, 300)}`, level: 'error' });
     if (!isLocalPane(id) || !this.store.panes.delete(id)) return;
     this.hidden.delete(id);
+    this.restored.delete(id);
+    this.saveLaptopTerms();
     this.render();
   }
 
-  /** A login shell on this laptop, as a tile of this window: no pane in deckd, gone when the window closes. */
+  /**
+   * A login shell on this laptop, as a tile of this window: no pane in deckd.
+   * The shell ends when the app quits; the tile stays and gets a new shell at the next start.
+   */
   newLaptopTerminal(): void {
     this.localCount += 1;
-    this.started({
-      id: localPaneId(this.localCount),
-      kind: 'shell',
-      title: this.remote ? 'laptop' : 'terminal',
-      cwd: this.info?.home ?? '~',
-      lamp: 'running',
-      unseen: false,
-      created: Math.floor(Date.now() / 1000),
-      voice: false,
-    });
+    this.started(laptopPane({ id: localPaneId(this.localCount), title: 'laptop', cwd: this.info?.home ?? '~', created: Math.floor(Date.now() / 1000) }));
+    this.saveLaptopTerms();
+  }
+
+  restoredLocal(id: PaneId): boolean {
+    return this.restored.has(id);
+  }
+
+  /** Bring back the laptop terminals of the last run, each with a new shell. */
+  private restoreLaptopTerms(): void {
+    let terms: LaptopTerm[];
+    try {
+      const raw = window.localStorage.getItem(LAPTOP_KEY);
+      terms = raw === null ? [] : parseLaptopTerms(JSON.parse(raw));
+    } catch (e) {
+      this.noteOnce(`The laptop terminals of the last run could not be read, so they do not open again: ${errorText(e)}`);
+      return;
+    }
+    for (const t of terms) {
+      this.store.upsert(laptopPane(t));
+      this.restored.add(t.id);
+      this.localCount = Math.max(this.localCount, Number(t.id.slice(1)));
+    }
+  }
+
+  private saveLaptopTerms(): void {
+    const terms: LaptopTerm[] = this.store.list().flatMap((p) => (isLocalPane(p.id) ? [{ id: p.id, title: p.title, cwd: p.cwd, created: p.created }] : []));
+    try {
+      window.localStorage.setItem(LAPTOP_KEY, JSON.stringify(terms));
+    } catch (e) {
+      this.noteOnce(`The laptop terminals could not be saved: ${errorText(e)}`);
+    }
   }
 
   /** Open a task on the Tasks screen. */
@@ -1552,12 +1591,8 @@ export class App {
     if (pane) this.taskPick.open(pane);
   }
 
-  /** A Mac shell must start under the current app to use its folder permissions. */
+  /** A shell pane in tmux where the panes run: it keeps running after the app quits, until you close it. */
   async newTerminal(): Promise<void> {
-    if (isMac && !this.remote) {
-      this.newLaptopTerminal();
-      return;
-    }
     const host = this.store.host;
     if (!this.linked || !host) return;
     try {
@@ -1746,6 +1781,11 @@ export class App {
       }
     }
   }
+}
+
+/** The tile of a laptop terminal: a shell of this window, not a deckd pane. */
+function laptopPane(t: LaptopTerm): PaneInfo {
+  return { ...t, kind: 'shell', lamp: 'running', unseen: false, voice: false };
 }
 
 /** The pane after `current` in a list ordered by age, wrapping around. */

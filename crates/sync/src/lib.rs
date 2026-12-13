@@ -39,7 +39,9 @@ pub use laptop::runs_on_laptop;
 pub use mutagen::Mutagen;
 pub use policy::{Ecosystem, Policy, PolicyOptions, UserSyncConfig, build_policy};
 pub use secrets::{Finding, MAX_SCAN_FILE, scan_secrets};
-pub use seed::{MAX_SEED_BYTES, MAX_SEED_ENTRIES, SeedCount, SeedLimits, filter_seed, unpack_seed};
+pub use seed::{
+    MAX_SEED_BYTES, MAX_SEED_ENTRIES, SeedCount, SeedLimits, empty_seed, filter_seed, unpack_seed,
+};
 
 /// Everything that can go wrong in this crate.
 #[derive(Debug, thiserror::Error)]

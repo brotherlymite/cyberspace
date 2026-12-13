@@ -606,6 +606,7 @@ dependencies = [
  "deck-proto",
  "deck-sync",
  "getrandom 0.3.4",
+ "nix 0.31.4",
  "portable-pty",
  "rfd",
  "serde",

@@ -58,14 +58,24 @@ rules = "screens/omp.toml"
 patterns = ["usage limit", "rate limit"]
 
 [usage]
-# Verified with omp 19.4.9. One report for each provider, each with its
-# limits: {"reports":[{"provider":"anthropic","limits":[{"label":"Claude 7 Day",
-# "window":{"resetsAt":<Unix ms>,…},"amount":{"remainingFraction":0.95,…},…}]}]}
+# Verified with omp 19.5.1. One report for each signed-in account, each
+# with its limits: {"reports":[{"provider":"anthropic","metadata":{"email":…},
+# "limits":[{"label":"Claude 7 Day","window":{"resetsAt":<Unix ms>,…},
+# "amount":{"remainingFraction":0.95,…},…}]}],"accountsWithoutUsage":[…],
+# "disabledCredentials":[…]}. With no account, every list is empty.
 command = ["omp", "usage", "--json"]
 items = "/reports/*/limits"
 name = "/label"
 remaining_fraction = "/amount/remainingFraction"
 resets_at = "/window/resetsAt"
+# Several accounts of one provider give windows with the same names.
+account = ["/provider", "/metadata/email"]
+
+[usage.without_usage]
+# Signed-in accounts whose read failed, and accounts omp turned off (an
+# expired sign-in, say): {"provider":"anthropic","email":…,…}.
+lists = ["/accountsWithoutUsage", "/disabledCredentials"]
+account = ["/provider", "/email"]
 
 [voice]
 # omp's own /live (and its live key) talks through the Cyberspace window's

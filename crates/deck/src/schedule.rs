@@ -31,9 +31,9 @@ pub fn check_time_zone(name: &str) -> Result<(), String> {
 ///   the spring-forward night); a time that happens twice runs the first
 ///   time only.
 /// - `BeforeReset`: `hours_before` before the matching usage window
-///   resets, or `after + 1` (now) when that start is past but the reset is
-///   still ahead. None when no window matches or its reset time is unknown
-///   or past.
+///   ([`find_window`]) resets, or `after + 1` (now) when that start is past
+///   but the reset is still ahead. None when no window matches or its reset
+///   time is unknown.
 pub fn next_run(kind: &ScheduleKind, after: i64, usage: &[UsageReport]) -> Option<i64> {
     match kind {
         ScheduleKind::Once { at } => (*at > after).then_some(*at),
@@ -48,10 +48,7 @@ pub fn next_run(kind: &ScheduleKind, after: i64, usage: &[UsageReport]) -> Optio
             hours_before,
             ..
         } => {
-            let resets_at = find_window(usage, harness, window)?.resets_at?;
-            if resets_at <= after {
-                return None;
-            }
+            let resets_at = find_window(usage, harness, window, after)?.resets_at?;
             let start = resets_at - i64::from(*hours_before) * 3600;
             Some(start.max(after + 1))
         }
@@ -91,27 +88,38 @@ fn same_day(day: Weekday, civil_day: civil::Weekday) -> bool {
     want == civil_day
 }
 
-/// The usage window of `harness` whose name holds `window`, ignoring
-/// case. When several match, the one that resets first wins; a window with
-/// no reset time comes last.
+/// The usage window of `harness` that `window` names: its name, or its
+/// account and name (`anthropic · you@example.com · Claude 7 Day`), holds
+/// `window`, ignoring case. A harness signed in to several accounts has a
+/// window of each name for each account. Of the windows that match, the
+/// one that resets first wins, because its quota is the first to be lost;
+/// the harness, not the deck, picks the account a run uses. A window
+/// whose reset is at or before `after` is out of date and left out; one
+/// with no reset time comes last.
 pub fn find_window<'a>(
     usage: &'a [UsageReport],
     harness: &str,
     window: &str,
+    after: i64,
 ) -> Option<&'a UsageWindowInfo> {
     let needle = window.trim().to_lowercase();
     usage
         .iter()
         .filter(|r| r.harness == harness)
         .flat_map(|r| &r.windows)
-        .filter(|w| w.name.to_lowercase().contains(&needle))
+        .filter(|w| w.resets_at.is_none_or(|t| t > after))
+        .filter(|w| match &w.account {
+            Some(a) => format!("{a} · {}", w.name).to_lowercase().contains(&needle),
+            None => w.name.to_lowercase().contains(&needle),
+        })
         .min_by_key(|w| (w.resets_at.is_none(), w.resets_at))
 }
 
-/// Whether a run may start, given a fresh usage read. Only `BeforeReset`
-/// looks at usage: it skips when less than `min_percent` is left, or when
-/// the share left is unknown and `when_unknown_run` is off.
-pub fn decide(kind: &ScheduleKind, usage: &[UsageReport]) -> Decision {
+/// Whether a run may start at `now`, given a fresh usage read. Only
+/// `BeforeReset` looks at usage: it skips when less than `min_percent` is
+/// left, or when the share left is unknown and `when_unknown_run` is off.
+/// The reason names the window but not its account, which may be an email.
+pub fn decide(kind: &ScheduleKind, usage: &[UsageReport], now: i64) -> Decision {
     let ScheduleKind::BeforeReset {
         harness,
         window,
@@ -122,8 +130,8 @@ pub fn decide(kind: &ScheduleKind, usage: &[UsageReport]) -> Decision {
     else {
         return Decision::Run;
     };
-    let found =
-        find_window(usage, harness, window).and_then(|w| w.remaining_percent.map(|left| (w, left)));
+    let found = find_window(usage, harness, window, now)
+        .and_then(|w| w.remaining_percent.map(|left| (w, left)));
     match found {
         Some((_, left)) if left >= *min_percent => Decision::Run,
         Some((w, left)) => Decision::Skip(format!(
@@ -135,9 +143,10 @@ pub fn decide(kind: &ScheduleKind, usage: &[UsageReport]) -> Decision {
     }
 }
 
-/// During a `BeforeReset` run: the reason to stop when the share left has
-/// fallen to `reserve_percent`. None while it is above, or unknown.
-pub fn reserve_hit(kind: &ScheduleKind, usage: &[UsageReport]) -> Option<String> {
+/// During a `BeforeReset` run, at `now`: the reason to stop when the share
+/// left has fallen to `reserve_percent`. None while it is above, or
+/// unknown.
+pub fn reserve_hit(kind: &ScheduleKind, usage: &[UsageReport], now: i64) -> Option<String> {
     let ScheduleKind::BeforeReset {
         harness,
         window,
@@ -147,7 +156,7 @@ pub fn reserve_hit(kind: &ScheduleKind, usage: &[UsageReport]) -> Option<String>
     else {
         return None;
     };
-    let w = find_window(usage, harness, window)?;
+    let w = find_window(usage, harness, window, now)?;
     let left = w.remaining_percent?;
     (left <= *reserve_percent).then(|| {
         format!(
@@ -205,6 +214,7 @@ mod tests {
     fn window(name: &str, left: Option<u8>, resets_at: Option<i64>) -> UsageWindowInfo {
         UsageWindowInfo {
             name: name.into(),
+            account: None,
             remaining_percent: left,
             resets_at,
         }
@@ -215,7 +225,9 @@ mod tests {
             harness: harness.into(),
             read_at: 0,
             windows,
+            accounts_without_usage: Vec::new(),
             error: None,
+            state: None,
         }
     }
 
@@ -375,11 +387,16 @@ mod tests {
                 ],
             ),
         ];
-        let got = find_window(&usage, "agy", "Weekly").unwrap();
+        let got = find_window(&usage, "agy", "Weekly", 0).unwrap();
         assert_eq!(got.name, "Flash, weekly");
         assert_eq!(
-            find_window(&usage, "agy", " gemini pro ").unwrap().name,
+            find_window(&usage, "agy", " gemini pro ", 0).unwrap().name,
             "Gemini Pro, five-hour"
+        );
+        // A reset at or before `after` is out of date.
+        assert_eq!(
+            find_window(&usage, "agy", "weekly", 300).unwrap().name,
+            "Claude and GPT, weekly"
         );
         // Only windows with no reset time: the first one.
         let none = [report(
@@ -390,15 +407,42 @@ mod tests {
             ],
         )];
         assert_eq!(
-            find_window(&none, "agy", "weekly").unwrap().name,
+            find_window(&none, "agy", "weekly", 0).unwrap().name,
             "a weekly"
         );
-        assert!(find_window(&usage, "agy", "7 day").is_none());
+        assert!(find_window(&usage, "agy", "7 day", 0).is_none());
         assert_eq!(
-            find_window(&usage, "omp", "7 day").unwrap().name,
+            find_window(&usage, "omp", "7 day", 0).unwrap().name,
             "Claude 7 Day"
         );
-        assert!(find_window(&usage, "claude", "weekly").is_none());
+        assert!(find_window(&usage, "claude", "weekly", 0).is_none());
+    }
+
+    #[test]
+    fn of_several_accounts_the_window_that_resets_first_wins() {
+        let on = |account: &str, left, resets_at| UsageWindowInfo {
+            account: Some(account.into()),
+            ..window("Claude 7 Day", Some(left), Some(resets_at))
+        };
+        let (one, two) = ("anthropic · one@example.com", "anthropic · two@example.com");
+        let usage = [report("agy", vec![on(one, 4, 50_000), on(two, 90, 90_000)])];
+        let kind = before_reset("7 day", 20, 5, false);
+        // The first reset plans the run, and its account decides it.
+        assert_eq!(next_run(&kind, 0, &usage), Some(50_000 - 8 * 3600));
+        let Decision::Skip(why) = decide(&kind, &usage, 49_000) else {
+            panic!("ran with 4 % left");
+        };
+        assert_eq!(why, "agy had 4 % of Claude 7 Day left, below your 20 %");
+        // Once that window has reset, the other account's is next, even
+        // before the usage is read again.
+        assert_eq!(next_run(&kind, 50_000, &usage), Some(90_000 - 8 * 3600));
+        assert_eq!(decide(&kind, &usage, 50_000), Decision::Run);
+        // Naming the account picks its window alone.
+        let pinned = before_reset("TWO@example.com · claude 7", 20, 5, false);
+        assert_eq!(decide(&pinned, &usage, 0), Decision::Run);
+        assert_eq!(next_run(&pinned, 0, &usage), Some(90_000 - 8 * 3600));
+        let got = find_window(&usage, "agy", "two@example.com", 0).unwrap();
+        assert_eq!(got.account.as_deref(), Some(two));
     }
 
     #[test]
@@ -410,9 +454,9 @@ mod tests {
                 vec![window("Gemini Pro, weekly", left, Some(1))],
             )]
         };
-        assert_eq!(decide(&kind, &with(Some(25))), Decision::Run);
-        assert_eq!(decide(&kind, &with(Some(20))), Decision::Run);
-        match decide(&kind, &with(Some(6))) {
+        assert_eq!(decide(&kind, &with(Some(25)), 0), Decision::Run);
+        assert_eq!(decide(&kind, &with(Some(20)), 0), Decision::Run);
+        match decide(&kind, &with(Some(6)), 0) {
             Decision::Skip(why) => {
                 assert_eq!(
                     why,
@@ -433,17 +477,17 @@ mod tests {
             ..report("agy", Vec::new())
         }];
         for usage in [&no_percent[..], &failed[..], &[]] {
-            assert_eq!(decide(&lenient, usage), Decision::Run);
-            assert!(matches!(decide(&strict, usage), Decision::Skip(_)));
+            assert_eq!(decide(&lenient, usage, 0), Decision::Run);
+            assert!(matches!(decide(&strict, usage, 0), Decision::Skip(_)));
         }
-        let Decision::Skip(why) = decide(&strict, &failed) else {
+        let Decision::Skip(why) = decide(&strict, &failed, 0) else {
             panic!("ran with unknown usage");
         };
         assert!(why.contains("cannot be read (not signed in[2J)"), "{why}");
         // Other kinds never look at usage.
-        assert_eq!(decide(&ScheduleKind::Once { at: 1 }, &[]), Decision::Run);
+        assert_eq!(decide(&ScheduleKind::Once { at: 1 }, &[], 0), Decision::Run);
         assert_eq!(
-            decide(&repeat(&[Weekday::Mon], "09:00", "UTC"), &failed),
+            decide(&repeat(&[Weekday::Mon], "09:00", "UTC"), &failed, 0),
             Decision::Run
         );
     }
@@ -452,15 +496,15 @@ mod tests {
     fn the_reserve_stops_a_run_at_its_threshold() {
         let kind = before_reset("weekly", 20, 5, false);
         let with = |left| [report("agy", vec![window("weekly", left, Some(1))])];
-        assert_eq!(reserve_hit(&kind, &with(Some(6))), None);
-        let why = reserve_hit(&kind, &with(Some(5))).unwrap();
+        assert_eq!(reserve_hit(&kind, &with(Some(6)), 0), None);
+        let why = reserve_hit(&kind, &with(Some(5)), 0).unwrap();
         assert!(why.starts_with("stopped to keep your reserve"), "{why}");
-        assert!(reserve_hit(&kind, &with(Some(0))).is_some());
+        assert!(reserve_hit(&kind, &with(Some(0)), 0).is_some());
         // Unknown usage never stops a run.
-        assert_eq!(reserve_hit(&kind, &with(None)), None);
-        assert_eq!(reserve_hit(&kind, &[]), None);
+        assert_eq!(reserve_hit(&kind, &with(None), 0), None);
+        assert_eq!(reserve_hit(&kind, &[], 0), None);
         assert_eq!(
-            reserve_hit(&ScheduleKind::Once { at: 1 }, &with(Some(0))),
+            reserve_hit(&ScheduleKind::Once { at: 1 }, &with(Some(0)), 0),
             None
         );
     }

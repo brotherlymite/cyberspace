@@ -130,8 +130,9 @@ export class PreflightDialog {
         count ? `${count} file${count === 1 ? '' : 's'} can run code here` : 'no hooks or tasks',
       ];
     } else {
-      lines = [tildify(r.repo, this.host.home), `Default branch: ${cleanLine(r.default_branch, 120)}`];
+      lines = [tildify(r.repo, this.host.home), branchLine(r)];
     }
+    if (remote && r.head_commit === null) lines.push('The files reach the VPS with the first sync of each agent.');
     fill(
       this.body,
       h(
@@ -167,7 +168,7 @@ export class PreflightDialog {
             'dl',
             { class: 'facts pf-facts' },
             fact('Repo', tildify(r.repo, this.host.home)),
-            fact('Default', `${cleanLine(r.default_branch, 120)} at ${r.head_commit.slice(0, 12)}`),
+            fact('Branch', branchLine(r)),
             fact('Mode', 'agents run on the VPS'),
           ),
           pathList('Secrets that stay here', r.stays_home.secrets, 'None found.'),
@@ -177,6 +178,14 @@ export class PreflightDialog {
       ) : null,
     );
   }
+}
+
+/** The default branch and its tip, or why there is none; the seed is empty without one. */
+function branchLine(r: Preflight): string {
+  if (!r.git) return 'Not a git repo: no branches or worktrees; agents work in the folder itself';
+  if (r.default_branch === null) return 'No default branch (HEAD is detached)';
+  const branch = cleanLine(r.default_branch, 120);
+  return r.head_commit === null ? `Default branch: ${branch}, no commits yet` : `Default branch: ${branch} at ${r.head_commit.slice(0, 12)}`;
 }
 
 function fact(k: string, v: string): Child[] {

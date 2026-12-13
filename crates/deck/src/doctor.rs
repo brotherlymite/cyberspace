@@ -306,13 +306,17 @@ fn check_harnesses(r: &mut Report, harnesses: &Harnesses, path: &OsStr) {
         }
         Err(e) => r.fail("harnesses", e),
     }
-    // Only the command is looked up: running it would cost time, not quota,
-    // but deckd reads usage on its own every 15 minutes.
+    // Only the command's program is looked up, as deckd does before it
+    // runs it: running it would cost time, not quota, but deckd reads
+    // usage on its own every 15 minutes.
     if let Ok(list) = harnesses.usage_commands() {
         let found: Vec<String> = list
             .iter()
-            .filter(|(_, binary, _)| agents::find_program(binary, path).is_some())
-            .map(|(id, _, argv)| format!("{id} ({})", argv.join(" ")))
+            .filter(|(_, argv)| {
+                argv.first()
+                    .is_some_and(|p| agents::find_program(p, path).is_some())
+            })
+            .map(|(id, argv)| format!("{id} ({})", argv.join(" ")))
             .collect();
         if found.is_empty() {
             r.warn(

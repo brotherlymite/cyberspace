@@ -30,6 +30,7 @@
     "allow-project-preflight",
     "allow-project-setup",
     "allow-project-retry",
+    "allow-project-cancel",
     "allow-project-remove",
     "allow-workspace-start",
     "allow-workspace-remove",

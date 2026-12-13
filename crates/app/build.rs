@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "project_preflight",
     "project_setup",
     "project_retry",
+    "project_cancel",
     "project_remove",
     "workspace_start",
     "workspace_remove",

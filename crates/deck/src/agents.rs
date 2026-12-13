@@ -230,18 +230,11 @@ impl Harnesses {
     }
 
     /// The harnesses with a usage command, and that command (SPEC 11.7).
-    pub fn usage_commands(&self) -> Result<Vec<(String, String, Vec<String>)>, String> {
+    pub fn usage_commands(&self) -> Result<Vec<(String, Vec<String>)>, String> {
         let loaded = self.current();
         Ok(registry(&loaded)?
             .iter()
-            .filter_map(|h| {
-                let argv = h.manifest.usage_argv()?;
-                Some((
-                    h.manifest.id.clone(),
-                    h.manifest.binary.clone(),
-                    argv.to_vec(),
-                ))
-            })
+            .filter_map(|h| Some((h.manifest.id.clone(), h.manifest.usage_argv()?.to_vec())))
             .collect())
     }
 }

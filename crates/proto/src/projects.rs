@@ -51,6 +51,8 @@ pub struct ProjectInfo {
     pub name: String,
     /// The repo folder on the laptop.
     pub repo: String,
+    /// Empty for a folder that is not a git repo, or a repo with no branch
+    /// to seed from.
     pub default_branch: String,
     pub stage: ProjectStage,
     /// Why the last stage failed.
@@ -72,6 +74,7 @@ pub struct ProjectInfo {
 pub struct ProjectDraft {
     pub name: String,
     pub repo: String,
+    /// Empty when there is no branch: see [`ProjectInfo::default_branch`].
     pub default_branch: String,
 }
 
@@ -79,6 +82,9 @@ impl ProjectDraft {
     pub fn validate(&self) -> Result<(), ProtoError> {
         check_title(&self.name)?;
         check_cwd(&self.repo)?;
+        if self.default_branch.is_empty() {
+            return Ok(());
+        }
         check_branch(&self.default_branch)
     }
 }

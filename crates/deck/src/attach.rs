@@ -32,6 +32,8 @@ const TARGET_WAIT: Duration = Duration::from_secs(5);
 pub fn attach() -> Result<(), String> {
     let paths = Paths::from_env()?;
     let stream = connect_or_start(&paths)?;
+    // Before any line of the app: its first pane already goes there.
+    use_app_server(&paths);
     let mut up = stream.try_clone().map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut up);
@@ -52,6 +54,33 @@ pub fn attach() -> Result<(), String> {
         if out.write_all(&buf[..n]).and_then(|()| out.flush()).is_err() {
             return Ok(());
         }
+    }
+}
+
+/// The Mac app passes the number of its run in `DECK_LOCAL_APP`. macOS
+/// gives a pane the app's folder access only while the app run that
+/// started its tmux server lives, and deckd outlives the app. So this
+/// attach, a child of the run, starts the run's own server and asks deckd
+/// to start new panes there (SPEC 12). Panes of earlier runs stay where
+/// they are. When any step fails, deckd keeps the server it has.
+fn use_app_server(paths: &Paths) {
+    let Some(run) = std::env::var("DECK_LOCAL_APP")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    else {
+        return;
+    };
+    let Ok(tmux) = Tmux::for_generation(&tmux_socket(), Some(run)) else {
+        return;
+    };
+    if tmux.ensure_server().is_err() {
+        return;
+    }
+    let told = Conn::open(&paths.sock, ClientKind::Cli, Instant::now() + HELLO_WAIT)
+        .and_then(|mut c| c.call(Request::TmuxServer { generation: run }));
+    // A server nobody uses must not stay up while empty.
+    if told.is_err() {
+        let _ = tmux.exit_when_empty();
     }
 }
 

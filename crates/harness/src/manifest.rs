@@ -230,6 +230,10 @@ struct Voice {
     /// Where the file goes in each folder of `dirs`: plain relative parts,
     /// ending in `.ts` or `.js`.
     install_as: String,
+    /// Names the deck gave the file before, in the same folders: a copy
+    /// left there would run next to the new one, so it is removed.
+    #[serde(default)]
+    replaces: Vec<String>,
     /// The harness's agent folders: `~/` and plain parts. A part `*` stands
     /// for each folder that exists there (named profiles).
     dirs: Vec<String>,
@@ -246,6 +250,8 @@ pub struct VoiceInstall<'a> {
     pub text: &'a str,
     /// The file's path in each agent folder.
     pub install_as: &'a str,
+    /// The paths the file had before; a copy there is removed.
+    pub replaces: &'a [String],
     /// The agent folders: `~/` and plain parts, `*` for each folder there.
     pub dirs: &'a [String],
     /// The variable whose absolute value replaces the first folder.
@@ -553,6 +559,7 @@ impl Manifest {
         Some(VoiceInstall {
             text: self.voice_text.as_deref()?,
             install_as: &v.install_as,
+            replaces: &v.replaces,
             dirs: &v.dirs,
             dir_env: v.dir_env.as_deref(),
         })
@@ -1153,6 +1160,24 @@ fn check_flags(kind: &str, t: &Template) -> Result<(), String> {
 
 /// The most agent folders `[voice] dirs` may name.
 const MAX_VOICE_DIRS: usize = 8;
+/// The most former names `[voice] replaces` may list.
+const MAX_VOICE_REPLACES: usize = 8;
+
+/// Where a voice extension goes in an agent folder: plain relative parts,
+/// none hidden, ending in `.ts` or `.js`.
+fn check_voice_file(kind: &str, p: &str) -> Result<(), String> {
+    check_rel_path(kind, p)?;
+    let script = [".ts", ".js"].iter().any(|e| p.ends_with(e));
+    let hidden = Path::new(p)
+        .components()
+        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
+    if !script || hidden {
+        return Err(format!(
+            "{kind} {p:?}: want a .ts or .js file that is not hidden"
+        ));
+    }
+    Ok(())
+}
 
 fn check_voice(v: &Voice) -> Result<(), String> {
     let name_ok = !v.extension.contains('/') && !v.extension.starts_with('.');
@@ -1163,16 +1188,19 @@ fn check_voice(v: &Voice) -> Result<(), String> {
         ));
     }
     check_rel_path("voice.extension", &v.extension)?;
-    check_rel_path("voice.install_as", &v.install_as)?;
-    let script = [".ts", ".js"].iter().any(|e| v.install_as.ends_with(e));
-    let hidden = Path::new(&v.install_as)
-        .components()
-        .any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-    if !script || hidden {
+    check_voice_file("voice.install_as", &v.install_as)?;
+    if v.replaces.len() > MAX_VOICE_REPLACES {
         return Err(format!(
-            "voice.install_as {:?}: want a .ts or .js file that is not hidden",
-            v.install_as
+            "voice.replaces: want at most {MAX_VOICE_REPLACES} names"
         ));
+    }
+    for old in &v.replaces {
+        check_voice_file("voice.replaces", old)?;
+        if *old == v.install_as {
+            return Err(format!(
+                "voice.replaces {old:?}: this is the name the file has now"
+            ));
+        }
     }
     if v.dirs.is_empty() || v.dirs.len() > MAX_VOICE_DIRS {
         return Err(format!("voice.dirs: want 1 to {MAX_VOICE_DIRS} folders"));
@@ -1678,6 +1706,7 @@ interactive = ["demo"]
 [voice]
 extension = "demo-voice.ts"
 install_as = "extensions/cyberspace-voice.ts"
+replaces = ["extensions/older-voice.ts"]
 dirs = ["~/.demo/agent", "~/.demo/profiles/*/agent"]
 dir_env = "DEMO_AGENT_DIR"
 "#;
@@ -1691,6 +1720,7 @@ dir_env = "DEMO_AGENT_DIR"
             .unwrap();
         let v = m.voice_install().unwrap();
         assert_eq!(v.install_as, "extensions/cyberspace-voice.ts");
+        assert_eq!(v.replaces, ["extensions/older-voice.ts"]);
         assert_eq!(v.dirs, ["~/.demo/agent", "~/.demo/profiles/*/agent"]);
         assert_eq!(v.dir_env, Some("DEMO_AGENT_DIR"));
         assert_eq!(
@@ -1736,6 +1766,24 @@ dir_env = "DEMO_AGENT_DIR"
             (
                 "extension = \"x.ts\"\ninstall_as = \"x.ts\"\ndirs = []\n".to_owned(),
                 "1 to 8",
+            ),
+            (
+                format!(
+                    "extension = \"x.ts\"\ninstall_as = \"x.ts\"\nreplaces = [\"../y.ts\"]\n{ok_dirs}"
+                ),
+                "voice.replaces",
+            ),
+            (
+                format!(
+                    "extension = \"x.ts\"\ninstall_as = \"x.ts\"\nreplaces = [\"config.yml\"]\n{ok_dirs}"
+                ),
+                ".ts or .js",
+            ),
+            (
+                format!(
+                    "extension = \"x.ts\"\ninstall_as = \"x.ts\"\nreplaces = [\"x.ts\"]\n{ok_dirs}"
+                ),
+                "the name the file has now",
             ),
             (
                 "extension = \"x.ts\"\ninstall_as = \"x.ts\"\ndirs = [\"/etc\"]\n".to_owned(),

@@ -250,6 +250,8 @@ pub struct Paths {
     pub pid: PathBuf,
     pub state: PathBuf,
     pub hooks: PathBuf,
+    /// Programs the panes of a remote deck find first (`opener`).
+    pub shims: PathBuf,
     pub logs: PathBuf,
     pub db: PathBuf,
     pub config: PathBuf,
@@ -271,6 +273,7 @@ impl Paths {
             run,
             state: home.join("state"),
             hooks: home.join("hooks"),
+            shims: home.join("shims"),
             logs: home.join("logs"),
             db: home.join("deck.db"),
             config: home.join("config.toml"),

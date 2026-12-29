@@ -7,15 +7,19 @@
 import type { ITheme, Terminal } from '@xterm/xterm';
 import { BASE_FONT, fontFor, type Cell } from './sizing.ts';
 import { errorText, invoke, termChannel } from './bridge.ts';
-import { b64ToBytes } from './text.ts';
-import type { HostPreset, PaneId, TermId, TermMessage } from './types.ts';
-import { parseTermId, parseTermMessage } from './wire.ts';
+import { COPY_WAIT_MS, LEAVE_SCROLLBACK, copiedWords, inputKind, osc52Text } from './clipboard.ts';
+import { h } from './dom.ts';
+import { b64ToBytes, cleanLine } from './text.ts';
+import type { HostPreset, NoticeLevel, PaneId, TermId, TermMessage } from './types.ts';
+import { parseNull, parseTermId, parseTermMessage } from './wire.ts';
 
 export const FONT_FAMILY = 'ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace';
 /** The scroll bar width xterm keeps free when it cannot measure one (overlay scroll bars). */
 const SCROLLBAR_W = 15;
 /** Tell tmux a new size only after it holds this long, so a divider drag does not flood it. */
 const RESIZE_WAIT_MS = 50;
+/** How long "Copied" stays on the terminal. */
+const NOTE_MS = 1800;
 // xterm and tmux cope with tiny terminals, but not with an empty one.
 const MIN_COLS = 2;
 const MIN_ROWS = 1;
@@ -109,6 +113,15 @@ export class LiveTerm {
   private readonly host: HTMLElement;
   private readonly cell: Cell;
   private readonly events: LiveTermEvents;
+  /** When you last pressed a key or a mouse button here: a copy counts only right after it. */
+  private usedAt = Number.NEGATIVE_INFINITY;
+  private pressed = false;
+  /** You scrolled or selected with the mouse, so tmux may show its scrollback. */
+  private mayScroll = false;
+  private readonly note = h('div', { class: 'term-note', attrs: { role: 'status' } });
+  private noteTimer: number | undefined;
+  /** Takes the listeners away on dispose. */
+  private readonly gone = new AbortController();
 
   constructor(source: TermSource, host: HTMLElement, cellAt12: Cell, events: LiveTermEvents) {
     this.source = source;
@@ -125,17 +138,80 @@ export class LiveTerm {
       cursorBlink: false,
       scrollback: 5000,
       macOptionIsMeta: true,
+      // tmux takes the mouse; Option (Shift on Linux) selects in the window instead.
+      macOptionClickForcesSelection: true,
       drawBoldTextInBrightColors: false,
     });
     this.term.open(host);
     if (source.kind === 'local' && source.restored) this.term.write(RESTORED_NOTE);
     this.layout();
-    this.term.onData((d) => this.send(d));
+    this.term.onData((d) => this.send(this.toLiveScreen(d)));
     // onBinary holds one byte per character (mouse reports outside UTF-8).
     this.term.onBinary((d) => this.send(d, true));
+    this.term.parser.registerOscHandler(52, (data) => {
+      const text = osc52Text(data);
+      if (text && performance.now() - this.usedAt < COPY_WAIT_MS) void this.copy(text);
+      return true;
+    });
+    this.watchUse();
     this.resize = new ResizeObserver(() => this.queueLayout());
     this.resize.observe(host);
     void this.attach();
+  }
+
+  /** Note your own keys and clicks here, and copy what you select in the window itself. */
+  private watchUse(): void {
+    const opts = { capture: true, signal: this.gone.signal };
+    this.host.addEventListener('keydown', () => (this.usedAt = performance.now()), opts);
+    this.host.addEventListener('wheel', () => (this.mayScroll = true), { ...opts, passive: true });
+    this.host.addEventListener('pointerdown', () => (this.pressed = true), opts);
+    // A selection can end outside the terminal.
+    document.addEventListener(
+      'pointerup',
+      (e) => {
+        if (!this.pressed) return;
+        this.pressed = false;
+        this.mayScroll = true;
+        this.usedAt = performance.now();
+        // xterm ends its own selection on `mouseup`, which comes next.
+        if (e.button === 0) {
+          window.setTimeout(() => {
+            const text = this.closed ? '' : this.term.getSelection();
+            if (text) void this.copy(text);
+          });
+        }
+      },
+      opts,
+    );
+  }
+
+  /** Text you type after a scroll or a selection goes to the live screen, as in any terminal. */
+  private toLiveScreen(data: string): string {
+    const kind = inputKind(data);
+    if (!this.mayScroll || kind === 'report') return data;
+    // Another key first means you use tmux's scrollback by its keys.
+    this.mayScroll = false;
+    return kind === 'text' && this.source.kind === 'pane' ? LEAVE_SCROLLBACK + data : data;
+  }
+
+  /** The app core writes the clipboard: the webview may do so only while it handles a click. */
+  private async copy(text: string): Promise<void> {
+    try {
+      parseNull(await invoke('clipboard_write', { text }), 'clipboard write');
+      this.say(copiedWords(text));
+    } catch (e) {
+      this.say(`Could not copy: ${cleanLine(errorText(e), 120)}`, 'error');
+    }
+  }
+
+  /** A short note in the corner of the terminal. */
+  private say(text: string, level: NoticeLevel = 'info'): void {
+    if (this.closed) return;
+    this.note.textContent = text;
+    this.note.dataset['level'] = level;
+    this.host.append(this.note);
+    window.clearTimeout(this.noteTimer);
+    this.noteTimer = window.setTimeout(() => this.note.remove(), NOTE_MS);
   }
 
   /** The font size and grid for the box the terminal has now. */
@@ -281,6 +357,8 @@ export class LiveTerm {
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
+    this.gone.abort();
+    window.clearTimeout(this.noteTimer);
     this.resize.disconnect();
     window.clearTimeout(this.sizeTimer);
     if (this.id !== null) void invoke('term_close', { term: this.id }).catch(() => {});

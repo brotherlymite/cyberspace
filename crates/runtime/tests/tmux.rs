@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use deck_proto::PaneId;
-use deck_runtime::{PaneState, Tmux, TmuxPane};
+use deck_runtime::{LEAVE_SCROLLBACK, PaneState, Tmux, TmuxPane};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -227,6 +227,21 @@ fn paste_without_enter_does_not_run() {
 }
 
 #[test]
+fn a_paste_into_a_scrolled_pane_reaches_the_program_with_its_enter() {
+    let s = Server::start();
+    let pane = s.open(3, &["sh"], &[("PS1", "$ "), ("ENV", "")]);
+    wait_for("prompt", || screen_has(&s, &pane, "$"));
+    s.raw(&["copy-mode", "-t", "=p3:"]);
+    let mode = || s.raw(&["display-message", "-p", "-t", "=p3:", "#{pane_in_mode}"]);
+    assert_eq!(mode().trim(), "1");
+    s.tmux
+        .paste(s.first(&pane), "echo $((40+2))x", true)
+        .unwrap();
+    wait_for("command output", || screen_has(&s, &pane, "42x"));
+    assert_eq!(mode().trim(), "0");
+}
+
+#[test]
 fn exit_codes_are_seen() {
     let s = Server::start();
     let failed = s.open(4, &["sh", "-c", "exit 7"], &[]);
@@ -363,6 +378,123 @@ fn attach_targets_the_pane_the_session_started_with() {
     // `=p1:` must not match the session p12.
     assert!(!s.tmux.has_session(&PaneId::new(1)).unwrap());
     assert!(s.tmux.session(&PaneId::new(1)).unwrap().is_none());
+}
+
+/// The window's side of a terminal: a client of `s` on `pane`, which runs
+/// in a pane of a second server. That server takes the client's OSC 52
+/// copies into its own buffer, where the test reads them.
+struct Window {
+    server: Server,
+    pane: PaneId,
+}
+
+impl Window {
+    fn attach(s: &Server, pane: &PaneId) -> Self {
+        let server = Server::start();
+        let argv = s.tmux.attach_argv(s.first(pane));
+        let argv: Vec<&str> = ["env", "-u", "TMUX", "TERM=xterm-256color"]
+            .into_iter()
+            .chain(argv.iter().map(String::as_str))
+            .collect();
+        let shown = server.open(1, &argv, &[]);
+        wait_for("the client", || {
+            (!s.raw(&["list-clients"]).is_empty()).then_some(())
+        });
+        // The status line is off on both, so rows and columns are the same.
+        Self {
+            server,
+            pane: shown,
+        }
+    }
+
+    /// Bytes as xterm.js sends them.
+    fn send(&self, bytes: &str) {
+        let target = self.server.first(&self.pane).target();
+        let hex: Vec<String> = bytes.bytes().map(|b| format!("{b:02x}")).collect();
+        let mut args = vec!["send-keys", "-t", &target, "-H"];
+        args.extend(hex.iter().map(String::as_str));
+        self.server.raw(&args);
+    }
+
+    /// Press at a cell, move to another one of the same row and let go.
+    fn drag(&self, from: u16, to: u16, row: u16) {
+        self.send(&format!("\x1b[<0;{from};{row}M"));
+        self.send(&format!("\x1b[<32;{to};{row}M"));
+        self.send(&format!("\x1b[<0;{to};{row}m"));
+    }
+
+    fn wheel_up(&self, times: usize) {
+        self.send(&"\x1b[<64;5;5M".repeat(times));
+    }
+
+    fn wheel_down(&self, times: usize) {
+        self.send(&"\x1b[<65;5;5M".repeat(times));
+    }
+
+    /// The copy that reached the window, once it is not `before`.
+    fn copied(&self, before: &str) -> String {
+        wait_for("a copy", || {
+            let text = self.server.raw(&["show-buffer"]);
+            (!text.is_empty() && text != before).then_some(text)
+        })
+    }
+}
+
+/// How far the pane is scrolled; `None` on its live screen.
+fn scrolled(s: &Server, pane: &PaneId) -> Option<u32> {
+    let target = s.first(pane).target();
+    let format = "#{pane_in_mode} #{scroll_position}";
+    let line = s.raw(&["display-message", "-p", "-t", &target, format]);
+    let (mode, position) = line.split_once(' ').unwrap_or((&line, ""));
+    (mode == "1").then(|| position.parse().unwrap())
+}
+
+#[test]
+fn a_mouse_copy_reaches_the_window_and_keeps_your_place() {
+    for editor in ["emacs", "vi"] {
+        let s = Server::start();
+        let script = "for i in $(seq 100 299); do echo line-$i; done; exec cat";
+        let pane = s.open(1, &["sh", "-c", script], &[]);
+        wait_for("output", || screen_has(&s, &pane, "line-299"));
+        s.raw(&["set-option", "-gw", "mode-keys", editor]);
+        let w = Window::attach(&s, &pane);
+
+        w.wheel_up(4);
+        let place = wait_for("a scroll", || scrolled(&s, &pane).filter(|p| *p > 0));
+        w.drag(1, 9, 5);
+        let first = w.copied("");
+        assert!(first.starts_with("line-"), "{editor}: {first:?}");
+        assert_eq!(scrolled(&s, &pane), Some(place), "{editor}: it jumped");
+        // A second selection from the same place works too.
+        w.drag(1, 9, 8);
+        assert_ne!(w.copied(&first), first);
+        assert_eq!(scrolled(&s, &pane), Some(place), "{editor}: it jumped");
+
+        // Typing goes to the program, on the live screen; no stray bytes.
+        w.send(&format!("{LEAVE_SCROLLBACK}now"));
+        wait_for("the typed text", || screen_has(&s, &pane, "now"));
+        assert_eq!(scrolled(&s, &pane), None, "{editor}");
+        w.send(&format!("{LEAVE_SCROLLBACK}-too\r"));
+        let screen = wait_for("the line", || screen_has(&s, &pane, "now-too\nnow-too"));
+        assert!(!screen.contains("30900"), "{editor}: {screen}");
+    }
+}
+
+#[test]
+fn scrolling_down_after_a_copy_ends_on_the_live_screen() {
+    let s = Server::start();
+    let script = "for i in $(seq 100 299); do echo line-$i; done; exec cat";
+    let pane = s.open(1, &["sh", "-c", script], &[]);
+    wait_for("output", || screen_has(&s, &pane, "line-299"));
+    let w = Window::attach(&s, &pane);
+    w.wheel_up(3);
+    wait_for("a scroll", || scrolled(&s, &pane).filter(|p| *p > 0));
+    w.drag(1, 9, 5);
+    w.copied("");
+    w.wheel_down(6);
+    wait_for("the live screen", || {
+        scrolled(&s, &pane).is_none().then_some(())
+    });
 }
 
 #[test]

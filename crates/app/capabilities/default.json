@@ -40,6 +40,8 @@
     "allow-sync-pause",
     "allow-sync-resume",
     "allow-sync-remove-old",
-    "allow-open-url"
+    "allow-open-url",
+    "allow-pane-sign-in",
+    "allow-clipboard-write"
   ]
 }

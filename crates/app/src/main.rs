@@ -5,8 +5,9 @@
 //! Webview limits (`tauri.conf.json`, `capabilities/default.json`):
 //! - Only the commands in `build.rs` exist for the page, and the main window
 //!   may only call those, listen to events and read window facts. No shell,
-//!   file or http plugins. `open_url` hands one checked https link to the
-//!   system opener as argv, for the manager's sign-in page.
+//!   file or http plugins. `open_url` and `pane_sign_in` hand one checked
+//!   https link to the system opener as argv, for a sign-in page.
+//!   `clipboard_write` puts text on the clipboard; nothing here reads it.
 //! - The CSP allows nothing from the network. `style-src` has
 //!   `'unsafe-inline'` because xterm.js writes `<style>` elements and style
 //!   attributes for its cells. Tauri's style nonce is turned off
@@ -22,6 +23,7 @@
 //!   and macOS asks you once.
 
 mod check;
+mod clipboard;
 mod config;
 mod deckbin;
 mod host;
@@ -45,7 +47,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use deck_proto::{EventFrame, ProjectId, ProjectInfo, Request, TaskId, WorkspaceId, WorkspaceInfo};
+use deck_proto::{
+    EventFrame, ProjectId, ProjectInfo, Request, SignInLink, TaskId, WorkspaceId, WorkspaceInfo,
+};
 use deck_sync::{HostKey, Mutagen};
 use serde::Serialize;
 use serde_json::Value;
@@ -261,6 +265,21 @@ fn call_limit(req: &Request) -> Duration {
 async fn open_url(url: String) -> Result<(), String> {
     check::https_url(&url)?;
     blocking(move || opener::open(&url)).await
+}
+
+/// Open the sign-in page a program in a pane on the VPS asked for, after a
+/// click. `SignInLink` takes only known pages (SPEC 11.6).
+#[tauri::command]
+async fn pane_sign_in(link: String) -> Result<(), String> {
+    let link = SignInLink::try_from(link).map_err(|e| e.to_string())?;
+    blocking(move || opener::open(link.as_str())).await
+}
+
+/// Put text you copied in a terminal on the laptop's clipboard.
+#[tauri::command]
+async fn clipboard_write(app: AppHandle, text: String) -> Result<(), String> {
+    let text = clipboard::checked(&text)?;
+    blocking(move || clipboard::write(&app, text)).await
 }
 
 #[tauri::command]
@@ -930,6 +949,8 @@ fn main() -> ExitCode {
             sync_resume,
             sync_remove_old,
             open_url,
+            pane_sign_in,
+            clipboard_write,
         ])
         .setup(|app| {
             let home = app.path().home_dir()?;

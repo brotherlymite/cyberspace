@@ -5,7 +5,12 @@
 //! extension folders when it starts, so the harness's own live voice uses
 //! the Cyberspace window's mic and speaker. On a laptop it takes the file out
 //! again: there the harness keeps its own audio. `deck uninstall` takes it
-//! out too. deckd touches no other file of the harness.
+//! out too.
+//!
+//! A copy under a name the deck used before goes as well: the harness loads
+//! every file in the folder, only one copy can link to a pane, and the one
+//! without the link may be the one that hears `/live`. deckd touches no
+//! other file of the harness.
 //!
 //! The file is 0600. Missing folders are made 0700; folders that exist keep
 //! their mode. The file is written to a new temp file in the same folder,
@@ -41,37 +46,46 @@ pub fn apply(registry: &Registry, install: bool) -> Vec<String> {
             continue;
         };
         let env = v.dir_env.and_then(std::env::var_os);
-        for file in targets(&v, &home, env.as_deref()) {
+        for dir in folders(&v, &home, env.as_deref()) {
+            let file = dir.join(v.install_as);
             let done = if install {
                 write_file(&file, v.text.as_bytes(), &home)
                     .map(|wrote| wrote.then_some("installed"))
             } else {
                 remove_file(&file).map(|removed| removed.then_some("removed"))
             };
-            match done {
-                Ok(Some(what)) => lines.push(format!(
-                    "{what} the voice extension of {} at {}",
-                    h.manifest.id,
-                    file.display()
-                )),
-                Ok(None) => {}
-                Err(e) => lines.push(format!(
-                    "voice extension of {} at {}: {e}",
-                    h.manifest.id,
-                    file.display()
-                )),
+            // Without the new file, an old copy still works by itself.
+            let keep_old = install && done.is_err();
+            lines.extend(report(&h.manifest.id, &file, done));
+            if keep_old {
+                continue;
+            }
+            for old in v.replaces {
+                let file = dir.join(old);
+                let done =
+                    remove_file(&file).map(|removed| removed.then_some("removed an old copy of"));
+                lines.extend(report(&h.manifest.id, &file, done));
             }
         }
     }
     lines
 }
 
-/// The extension's path in each agent folder of `[voice] dirs`. `env` is
-/// the value of `dir_env` in deckd's own env: an absolute path in it takes
-/// the place of the first folder. A `*` part stands for each real folder
-/// (that one part is never a link) with a plain name there, the first 32
-/// by name. Links in the other parts are followed, as the harness does.
-pub fn targets(v: &VoiceInstall<'_>, home: &Path, env: Option<&OsStr>) -> Vec<PathBuf> {
+/// The log line for what was done to `file`: None when that was nothing.
+fn report(harness: &str, file: &Path, done: io::Result<Option<&str>>) -> Option<String> {
+    let file = file.display();
+    match done {
+        Ok(what) => what.map(|w| format!("{w} the voice extension of {harness} at {file}")),
+        Err(e) => Some(format!("voice extension of {harness} at {file}: {e}")),
+    }
+}
+
+/// Each agent folder of `[voice] dirs`. `env` is the value of `dir_env` in
+/// deckd's own env: an absolute path in it takes the place of the first
+/// folder. A `*` part stands for each real folder (that one part is never a
+/// link) with a plain name there, the first 32 by name. Links in the other
+/// parts are followed, as the harness does.
+fn folders(v: &VoiceInstall<'_>, home: &Path, env: Option<&OsStr>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     for (i, pattern) in v.dirs.iter().enumerate() {
         let Some(rest) = pattern.strip_prefix("~/") else {
@@ -103,7 +117,7 @@ pub fn targets(v: &VoiceInstall<'_>, home: &Path, env: Option<&OsStr>) -> Vec<Pa
             }
         }
     }
-    dirs.into_iter().map(|d| d.join(v.install_as)).collect()
+    dirs
 }
 
 /// A folder name as a profile may have: letters, digits, `-`, `_` and `.`,
@@ -256,6 +270,7 @@ mod tests {
         VoiceInstall {
             text: "// voice\n",
             install_as: "extensions/cyberspace-voice.ts",
+            replaces: &[],
             dirs,
             dir_env: Some("PI_CODING_AGENT_DIR"),
         }
@@ -266,7 +281,7 @@ mod tests {
     }
 
     #[test]
-    fn targets_are_the_agent_folder_and_each_real_profile_folder() {
+    fn the_folders_are_the_agent_folder_and_each_real_profile_folder() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
         let profiles = h.join(".omp/profiles");
@@ -278,24 +293,23 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.path(), profiles.join("linked")).unwrap();
         let dirs = omp_dirs();
         let v = omp(&dirs);
-        let file = "extensions/cyberspace-voice.ts";
         assert_eq!(
-            targets(&v, h, None),
+            folders(&v, h, None),
             [
-                h.join(".omp/agent").join(file),
-                profiles.join("play/agent").join(file),
-                profiles.join("work/agent").join(file),
+                h.join(".omp/agent"),
+                profiles.join("play/agent"),
+                profiles.join("work/agent"),
             ]
         );
         // deckd's own PI_CODING_AGENT_DIR moves the first folder; a relative
         // or odd value is ignored.
-        let moved = targets(&v, h, Some(OsStr::new("/srv/omp-agent")));
-        assert_eq!(moved[0], Path::new("/srv/omp-agent").join(file));
+        let moved = folders(&v, h, Some(OsStr::new("/srv/omp-agent")));
+        assert_eq!(moved[0], Path::new("/srv/omp-agent"));
         assert_eq!(moved.len(), 3);
         for odd in ["agent", "/srv/../etc", ""] {
             assert_eq!(
-                targets(&v, h, Some(OsStr::new(odd)))[0],
-                h.join(".omp/agent").join(file),
+                folders(&v, h, Some(OsStr::new(odd)))[0],
+                h.join(".omp/agent"),
                 "{odd}"
             );
         }
@@ -309,7 +323,7 @@ mod tests {
             fs::create_dir_all(profiles.join(format!("p{n:02}"))).unwrap();
         }
         let dirs = omp_dirs();
-        let found = targets(&omp(&dirs), home.path(), None);
+        let found = folders(&omp(&dirs), home.path(), None);
         assert_eq!(found.len(), 1 + MAX_MATCHES);
         assert!(found[MAX_MATCHES].starts_with(profiles.join("p31")));
     }

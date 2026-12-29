@@ -543,6 +543,23 @@ export interface PaneVoiceAsk {
   program?: string;
 }
 
+/** A sign-in page a program in a pane opened: https on a page in `SIGN_IN_SITES`. Made only by wire.ts; the app core checks it again. */
+export type SignInLink = string & { readonly __brand: 'SignInLink' };
+
+/** The sign-in pages the deck opens, and what you sign in to there. */
+export const SIGN_IN_SITES = {
+  'https://claude.ai/oauth/authorize': 'Claude',
+  'https://auth.openai.com/oauth/authorize': 'ChatGPT',
+} as const;
+
+/** A `pane_sign_in` event: a program in the pane on the VPS opened a sign-in page (SPEC 11.6). */
+export interface PaneSignIn {
+  pane: PaneId;
+  link: SignInLink;
+  /** What you sign in to. */
+  site: string;
+}
+
 /** A `pane_voice` event: a pane call's phase, a transcript, or its end. */
 export interface PaneVoiceUpdate {
   pane: PaneId;
@@ -576,7 +593,8 @@ export type DeckEvent =
   | { event: 'voice_caption'; payload: VoiceCaption }
   | { event: 'manager_login'; payload: LoginState }
   | { event: 'pane_voice'; payload: PaneVoiceUpdate }
-  | { event: 'pane_voice_request'; payload: PaneVoiceAsk };
+  | { event: 'pane_voice_request'; payload: PaneVoiceAsk }
+  | { event: 'pane_sign_in'; payload: PaneSignIn };
 
 export const EVENT_KINDS = [
   'pane_opened',
@@ -601,6 +619,7 @@ export const EVENT_KINDS = [
   'manager_login',
   'pane_voice',
   'pane_voice_request',
+  'pane_sign_in',
 ] as const satisfies readonly DeckEvent['event'][];
 
 export type EventFrame = DeckEvent & { seq: Seq };

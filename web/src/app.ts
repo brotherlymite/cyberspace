@@ -40,9 +40,11 @@ import { OUTCOME_WORDS, STATUS_WORDS } from './taskdata.ts';
 import { TasksScreen } from './tasks.ts';
 import { TaskPicker } from './taskpick.ts';
 import { measureCell } from './term.ts';
+import { returnedAddress } from './signin.ts';
 import { baseName, cleanLine, tildify } from './text.ts';
 import { showMenu, type MenuItem } from './ui.ts';
 import { PaneVoice, type TileVoice } from './panevoice.ts';
+import type { TileSignIn } from './tile.ts';
 import { readyOfferPane } from './panevoicedata.ts';
 import { VOICE_MISSING, voiceSupported } from './rtc.ts';
 import { Voice, type VoiceState } from './voice.ts';
@@ -57,6 +59,7 @@ import type {
   ManagerMessage,
   PaneId,
   PaneInfo,
+  PaneSignIn,
   PendingAction,
   ProjectInfo,
   ScheduleInfo,
@@ -81,6 +84,7 @@ import {
   parseLinkState,
   parseLoginProviders,
   parseManagerHistory,
+  parseNull,
   isLocalPane,
   localPaneId,
   parsePaneInfo,
@@ -100,6 +104,8 @@ import {
   parseWorkspaceList,
 } from './wire.ts';
 
+/** omp waits 5 minutes for a sign-in. The tile stops a little sooner, so a late address never lands in omp's chat. */
+const SIGN_IN_WAIT_MS = 285_000;
 /** Focus on an unseen pane for this long marks it seen (SPEC 11.3). */
 const SEEN_AFTER_MS = 2000;
 /** The log notes at most this many different bad messages, so a broken stream cannot grow memory. */
@@ -182,6 +188,8 @@ export class App {
   private seenTimer: number | undefined;
   private seenFor: PaneId | null = null;
   private readonly seenSent = new Set<PaneId>();
+  /** The sign-in pages that programs in panes opened and you did not yet (SPEC 11.6). */
+  private readonly signIns = new Map<PaneId, { ask: PaneSignIn } & Pick<TileSignIn, 'step' | 'error'>>();
 
   private readonly stage: Stage;
   private readonly header: Header;
@@ -517,6 +525,77 @@ export class App {
     this.paneVoice.stop();
   }
 
+  signInFor(id: PaneId): TileSignIn | null {
+    const s = this.signIns.get(id);
+    return s ? { site: s.ask.site, step: s.step, error: s.error } : null;
+  }
+
+  /** A program in a pane opened a sign-in page: its tile offers it until you finish, or it goes stale. */
+  private askSignIn(ask: PaneSignIn): void {
+    const entry = { ask, step: 'offer', error: '' } as const;
+    this.signIns.set(ask.pane, entry);
+    window.setTimeout(() => {
+      if (this.signIns.get(ask.pane) !== entry) return;
+      this.signIns.delete(ask.pane);
+      this.render();
+      this.dock.log({ text: `The ${ask.site} sign-in in ${ask.pane} ran out of time. Start it there again.` });
+    }, SIGN_IN_WAIT_MS);
+  }
+
+  /** The tile's sign-in button: the app core opens the page in your browser, and the tile then asks for the address it ends on. */
+  signIn(id: PaneId): void {
+    const s = this.signIns.get(id);
+    if (s?.step !== 'offer') return;
+    s.step = 'opening';
+    this.render();
+    const { link, site } = s.ask;
+    invoke('pane_sign_in', { link })
+      .then((v) => {
+        parseNull(v, 'pane sign in');
+        s.step = 'paste';
+        this.render();
+        // A page opened again meanwhile has its own button.
+        if (this.signIns.get(id) === s) this.stage.view(id)?.focusSignIn();
+      })
+      .catch((e: unknown) => {
+        s.step = 'offer';
+        this.render();
+        this.dock.log({ text: `Could not open the ${site} sign-in page: ${errorText(e)}`, level: 'error' });
+      });
+  }
+
+  /** The address the browser ended on: checked, then pasted into the pane, where the program waits for it. */
+  finishSignIn(id: PaneId, typed: string): void {
+    const s = this.signIns.get(id);
+    if (s?.step !== 'paste') return;
+    const back = returnedAddress(s.ask.link, typed);
+    if ('error' in back) {
+      s.error = back.error;
+      this.render();
+      return;
+    }
+    s.step = 'sending';
+    s.error = '';
+    this.render();
+    deckCall({ cmd: 'pane_paste', args: { pane: id, text: back.address, enter: true } })
+      .then((v) => {
+        parseNull(v, 'pane paste');
+        if (this.signIns.get(id) === s) this.dropSignIn(id);
+      })
+      .catch((e: unknown) => {
+        s.step = 'paste';
+        s.error = `Could not send the address: ${cleanLine(errorText(e), 200)}`;
+        this.render();
+      });
+  }
+
+  /** Done, or you closed the bar: the keyboard goes back to the terminal. */
+  dropSignIn(id: PaneId): void {
+    this.signIns.delete(id);
+    this.render();
+    this.stage.view(id)?.focusInput();
+  }
+
   /** A warning in the activity log that shows once, so a broken stream or a failing call cannot flood it. */
   private noteOnce(text: string): void {
     if (this.wireNotes.has(text) || this.wireNotes.size >= MAX_WIRE_NOTES) return;
@@ -719,6 +798,7 @@ export class App {
     if (r.change.type === 'removed') {
       this.hidden.delete(r.change.id);
       this.seenSent.delete(r.change.id);
+      this.signIns.delete(r.change.id);
       if (this.focusId === r.change.id) this.focusId = null;
       if (this.zoomed === r.change.id) this.zoomed = null;
     }
@@ -848,6 +928,10 @@ export class App {
         break;
       case 'pane_voice_request':
         this.paneVoice.request(c.ask);
+        break;
+      case 'pane_sign_in':
+        this.askSignIn(c.ask);
+        this.dock.log({ text: `${c.ask.pane} wants you to sign in to ${c.ask.site}. Click the button on its tile.`, lamp: 'needs_you' });
         break;
       case 'queue':
       case 'usage':

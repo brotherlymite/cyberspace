@@ -32,7 +32,7 @@ use deck_proto::{
     Actor, AgentOpen, Answer, BUILD, Captured, Channel, ClientFrame, ClientKind, Command, Event,
     EventFrame, Hello, HelloAnswer, Lamp, MAX_CAPTURE_LINES, MAX_LINE, MAX_PASTE, PROTO, PaneId,
     PaneInfo, PaneKind, PaneOpen, Pong, ProjectId, ProjectInfo, Request, ScheduleId, SecretName,
-    Seq, ServerFrame, Snapshot, StateReport, TaskId, UsageReport, VERSION, WorkspaceId,
+    Seq, ServerFrame, SignInLink, Snapshot, StateReport, TaskId, UsageReport, VERSION, WorkspaceId,
     WorkspaceInfo,
 };
 use deck_runtime::{NewPane, SessionInfo, Tmux, TmuxPane};
@@ -44,6 +44,7 @@ use crate::log::{Host, Log, load_settings};
 use crate::loginpath::LoginPath;
 use crate::manager::{Approver, Manager, Recent};
 use crate::notify::{self, Notices};
+use crate::opener;
 use crate::paths::{Paths, now, tmux_socket, write_private};
 use crate::secrets::Secrets;
 use crate::store::{PaneRoot, PaneRow, PaneVoiceRecord, SchedRow, Store};
@@ -661,6 +662,13 @@ impl Deckd {
         for line in self.harnesses.voice_files(self.remote) {
             self.log.line(line);
         }
+        // Sign-in pages opened on a VPS go to the window (SPEC 11.6).
+        if let Err(e) = opener::install(&self.paths.shims, &self.deck_path, self.remote) {
+            self.log.line(format!(
+                "sign-in pages will not reach the window: {}: {e}",
+                self.paths.shims.display()
+            ));
+        }
 
         let sock = &self.paths.sock;
         let _ = fs::remove_file(sock);
@@ -1113,6 +1121,10 @@ impl Deckd {
                 let (server, target) = self.tmux_pane(&pane)?;
                 json(&(server.generation(), target.to_string()))
             }
+            Request::PaneSignIn { pane, link } => {
+                self.pane_sign_in(pane, link)?;
+                null()
+            }
             Request::PaneVoiceStop { pane, call } => {
                 self.pane_voice_stop(&pane, call.as_deref())?;
                 null()
@@ -1147,6 +1159,23 @@ impl Deckd {
                 }
             })?;
         }
+        Ok(())
+    }
+
+    /// Show the windows a sign-in page that a program in `pane` opened.
+    /// Nothing about the link is stored or logged.
+    fn pane_sign_in(&self, pane: PaneId, link: SignInLink) -> Result<(), String> {
+        if !self.remote {
+            return Err("this deck runs on the laptop, where links open by themselves".to_owned());
+        }
+        let st = self.lock();
+        if !st.panes.contains_key(&pane) {
+            return Err(no_pane(&pane));
+        }
+        if st.windows.is_empty() {
+            return Err("the Cyberspace window is not open".to_owned());
+        }
+        st.tell_windows(Event::PaneSignIn { pane, link });
         Ok(())
     }
 
@@ -1431,7 +1460,10 @@ impl Deckd {
         task: Option<&TaskId>,
     ) -> BTreeMap<String, String> {
         let mut env = base.clone();
-        let path = self.search_path(env.get("PATH").map(String::as_str));
+        let mut path = self.search_path(env.get("PATH").map(String::as_str));
+        if self.remote {
+            path = agents::search_path(std::slice::from_ref(&self.paths.shims), Some(&path));
+        }
         env.insert("PATH".into(), path.to_string_lossy().into_owned());
         // The homes of runtimes under the root: cargo finds its toolchain
         // only through RUSTUP_HOME. A client's own value wins.

@@ -274,6 +274,36 @@
   container: tile / inline-size;
 }
 
+/* On top of the terminal while you sign in (SPEC 11.6): what to do, then the box for the address. */
+.tile-signin {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 7px 6px 7px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.tile-signin-hint {
+  flex: 1 0 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.tile-signin-hint.is-error {
+  color: var(--amber);
+}
+
+.tile-signin-input {
+  flex: 1 1 120px;
+  width: auto;
+  min-width: 0;
+  height: 24px;
+}
+
 .tile-body {
   position: relative;
   flex: 1;
@@ -291,6 +321,28 @@
 
 .term .xterm-viewport {
   background-color: var(--term-bg) !important;
+}
+
+/* "Copied 3 lines", for a moment after a copy. */
+.term-note {
+  position: absolute;
+  right: 22px;
+  bottom: 8px;
+  z-index: 10;
+  max-width: calc(100% - 44px);
+  padding: 3px 9px;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.term-note[data-level='error'] {
+  border-color: var(--rust);
 }
 
 /* ---- dividers and dragging ---- */

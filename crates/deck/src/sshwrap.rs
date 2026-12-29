@@ -61,15 +61,15 @@ pub fn argv(args: impl IntoIterator<Item = OsString>) -> Vec<OsString> {
         .collect()
 }
 
-/// The real `tool`: the first one on `PATH` (absolute folders only) that is
-/// not this program, under any name.
-fn real(tool: Tool, path: Option<OsString>) -> Option<PathBuf> {
+/// The real program `name`: the first one on `PATH` (absolute folders only)
+/// that is not this program, under any name.
+pub fn real_program(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     let me = std::env::current_exe()
         .ok()
         .and_then(|p| std::fs::canonicalize(p).ok());
     std::env::split_paths(&path?)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(tool.name()))
+        .map(|dir| dir.join(name))
         .filter(|p| p.is_file())
         .find(|p| std::fs::canonicalize(p).ok() != me)
 }
@@ -77,7 +77,7 @@ fn real(tool: Tool, path: Option<OsString>) -> Option<PathBuf> {
 /// Run the real `tool` with the deck's options. Returns only when it could
 /// not start.
 pub fn run(tool: Tool) -> ExitCode {
-    let Some(program) = real(tool, std::env::var_os("PATH")) else {
+    let Some(program) = real_program(tool.name(), std::env::var_os("PATH")) else {
         eprintln!("deck: no {} on PATH", tool.name());
         return ExitCode::from(255);
     };

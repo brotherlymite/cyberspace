@@ -134,6 +134,7 @@ impl Recent {
             | Event::ManagerLogin(_)
             | Event::PaneVoice(_)
             | Event::PaneVoiceRequest { .. }
+            | Event::PaneSignIn { .. }
             | Event::PaneVoiceOffer { .. }
             | Event::PaneVoiceHangup { .. }
             | Event::PaneVoiceDeclined { .. } => None,

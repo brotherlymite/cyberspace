@@ -63,6 +63,9 @@ const MAX_ERROR = 500;
 const RETRY_MS = [1000, 2000, 5000, 10000, 30000];
 /** Waits after deckd refused the link (this omp is not the pane's front program): longer. */
 const REFUSED_MS = [5000, 15000, 60000];
+/** `/live` without a link tries to link at once: for this long, this often. */
+const LINK_WAIT_MS = 3000;
+const LINK_STEP_MS = 300;
 const PANE = /^p[1-9][0-9]{0,11}$/;
 const CALL = /^c[0-9a-f]{16}$/;
 const PHASES: Record<string, true> = { connecting: true, listening: true, working: true, speaking: true, muted: true, error: true };
@@ -95,6 +98,9 @@ export default function cyberspaceVoice(pi: Api): void {
 	let closed = false;
 	let retries = 0;
 	let refusals = 0;
+	/** The timer of the next try to link, and whether deckd refused the last one. */
+	let nextTry: NodeJS.Timeout | undefined;
+	let refusedLast = false;
 	let nextId = 1;
 	const waiting = new Map<number, (err: string | null) => void>();
 	/** The ask that waits for the window's offer. */
@@ -137,6 +143,7 @@ export default function cyberspaceVoice(pi: Api): void {
 
 	function link(): void {
 		if (closed || socket || !sock) return;
+		clearTimeout(nextTry);
 		const s = createConnection({ path: sock });
 		socket = s;
 		let buffer = "";
@@ -184,6 +191,7 @@ export default function cyberspaceVoice(pi: Api): void {
 		s.on("close", () => {
 			if (socket === s) socket = undefined;
 			linked = false;
+			refusedLast = refused;
 			for (const resolve of waiting.values()) resolve("The link to Cyberspace closed.");
 			waiting.clear();
 			asking?.declined("the link to Cyberspace closed");
@@ -193,7 +201,7 @@ export default function cyberspaceVoice(pi: Api): void {
 			if (closed) return;
 			const steps = refused ? REFUSED_MS : RETRY_MS;
 			const n = refused ? refusals++ : retries++;
-			setTimeout(link, steps[Math.min(n, steps.length - 1)]);
+			nextTry = setTimeout(link, steps[Math.min(n, steps.length - 1)]);
 		});
 	}
 
@@ -282,8 +290,31 @@ export default function cyberspaceVoice(pi: Api): void {
 		}
 	}
 
-	/** Ask deckd for a call. Answers why not, or null when the window was asked. The handlers wait from now: the offer may come before the answer. */
-	async function ask(handlers: NonNullable<typeof asking>): Promise<string | null> {
+	/** Link now, not at the next try, which may be a minute away: deckd may be back already, or drop this omp's last link only now. */
+	async function linkNow(): Promise<void> {
+		const until = Date.now() + LINK_WAIT_MS;
+		while (!linked && !closed && Date.now() < until) {
+			// These tries do not slow down the ones that come by themselves.
+			retries = 0;
+			refusals = 0;
+			link();
+			const { promise, resolve } = Promise.withResolvers<void>();
+			setTimeout(resolve, LINK_STEP_MS);
+			await promise;
+		}
+	}
+
+	/** Ask deckd for a call. Answers why not, or null when the window was asked. The handlers wait from the ask on: the offer may come before the answer. */
+	async function ask(handlers: NonNullable<typeof asking>, signal?: AbortSignal): Promise<string | null> {
+		if (!linked) await linkNow();
+		if (signal?.aborted) return "cancelled.";
+		if (!linked) {
+			return refusedLast
+				? "the deck refused to link this pane; its log (logs/serve.log in the deck's home) says why."
+				: "the deck does not answer. Open the Cyberspace window, then try again.";
+		}
+		// A second `/live` came while the first one waited for the link.
+		if (asking) return "this pane asks already.";
 		asking = handlers;
 		const err = await send("pane_voice_ask");
 		if (err !== null && asking === handlers) asking = null;
@@ -314,7 +345,7 @@ export default function cyberspaceVoice(pi: Api): void {
 						signal.removeEventListener("abort", stop);
 						reject(new Error(`Voice: ${why}.`));
 					},
-				}).then((err) => {
+				}, signal).then((err) => {
 					if (err === null) notify(lookNote);
 					else {
 						signal.removeEventListener("abort", stop);

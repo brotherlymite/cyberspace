@@ -46,6 +46,36 @@ const OPTIONS: &[(&str, &str, &str)] = &[
     ("-g", "detach-on-destroy", "on"),
     ("-gw", "window-size", "latest"),
     ("-gw", "remain-on-exit", "on"),
+    ("-s", LEAVE_OPTION, LEAVE_SCROLLBACK),
+];
+
+/// The window sends these bytes before text you type after you scrolled or
+/// selected with the mouse: a pane in tmux's copy mode goes back to its
+/// live screen first, so the text reaches the program. They are a key of
+/// the deck's own ([`LEAVE_KEY`]), which no keyboard sends. The window has
+/// the same bytes in `web/src/clipboard.ts`.
+pub const LEAVE_SCROLLBACK: &str = "\x1b[5;30900~";
+const LEAVE_OPTION: &str = "user-keys[900]";
+const LEAVE_KEY: &str = "User900";
+
+/// Copy the selection. tmux's own binding then leaves copy mode, which
+/// jumps to the live screen. The deck stays where you scrolled to, with the
+/// text still marked; on the live screen there is nowhere to jump from.
+const COPY: &str = r##"if-shell -F "#{scroll_position}" "send-keys -X copy-pipe-no-clear" "send-keys -X copy-pipe-and-cancel""##;
+const COPY_WORD: &str = r##"select-pane ; send-keys -X select-word ; if-shell -F "#{scroll_position}" "send-keys -X copy-pipe-no-clear" "send-keys -X copy-pipe-and-cancel""##;
+const COPY_LINE: &str = r##"select-pane ; send-keys -X select-line ; if-shell -F "#{scroll_position}" "send-keys -X copy-pipe-no-clear" "send-keys -X copy-pipe-and-cancel""##;
+/// Scrolling down to the live screen leaves copy mode, however it began.
+const SCROLL_DOWN: &str = r##"select-pane ; send-keys -X -N 5 scroll-down ; if-shell -F "#{==:#{scroll_position},0}" "send-keys -X cancel""##;
+
+/// Mouse and window keys in copy mode (SPEC 12). tmux picks the first or
+/// the second table by your `EDITOR`, so both get them.
+const COPY_TABLES: [&str; 2] = ["copy-mode", "copy-mode-vi"];
+const COPY_KEYS: &[(&str, &str)] = &[
+    ("MouseDragEnd1Pane", COPY),
+    ("DoubleClick1Pane", COPY_WORD),
+    ("TripleClick1Pane", COPY_LINE),
+    ("WheelDownPane", SCROLL_DOWN),
+    (LEAVE_KEY, "send-keys -X cancel"),
 ];
 
 /// Places to look for tmux when it is not on `PATH` (an app started from
@@ -490,12 +520,15 @@ impl Tmux {
     }
 
     /// Paste `text` as one bracketed paste (when the program asked for
-    /// bracketed paste), then press Enter when `enter` is true.
+    /// bracketed paste), then press Enter when `enter` is true. A pane that
+    /// shows its scrollback goes back to the live screen first: there tmux
+    /// would take the Enter itself, and the program would never see it.
     ///
     /// The caller cleans `text` with `deck_proto::text::clean_paste` first,
     /// so it holds no key presses.
     pub fn paste(&self, pane: TmuxPane, text: &str, enter: bool) -> Result<(), TmuxError> {
         let target = pane.target();
+        self.run("copy-mode", &["copy-mode", "-q", "-t", &target])?;
         if !text.is_empty() {
             let buffer = format!("deck-{}", pane.0);
             let mut child = self
@@ -557,8 +590,9 @@ fn find_tmux() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("tmux"))
 }
 
-/// `start-server` and the deck's options. `keep_up` also keeps the server
-/// up while it holds no session; else `exit-empty` stays as the server has it.
+/// `start-server`, the deck's options and its keys. `keep_up` also keeps the
+/// server up while it holds no session; else `exit-empty` stays as the
+/// server has it.
 fn options_args<'a>(keep_up: bool) -> Vec<&'a str> {
     let mut args = vec!["start-server"];
     if keep_up {
@@ -567,6 +601,13 @@ fn options_args<'a>(keep_up: bool) -> Vec<&'a str> {
     for &(scope, name, value) in OPTIONS {
         args.extend([";", "set-option", scope, name, value]);
     }
+    for table in COPY_TABLES {
+        for &(key, command) in COPY_KEYS {
+            args.extend([";", "bind-key", "-T", table, key, command]);
+        }
+    }
+    // On the live screen the key does nothing: the program never sees it.
+    args.extend([";", "bind-key", "-T", "root", LEAVE_KEY, "if-shell -F 0 ''"]);
     args
 }
 

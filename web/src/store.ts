@@ -13,6 +13,7 @@ import type {
   NoticeLevel,
   PaneId,
   PaneInfo,
+  PaneSignIn,
   PaneVoiceAsk,
   PaneVoiceUpdate,
   PendingAction,
@@ -237,7 +238,8 @@ export type Change =
   | { type: 'voice_caption'; caption: VoiceCaption }
   | { type: 'manager_login'; login: LoginState }
   | { type: 'pane_voice'; update: PaneVoiceUpdate }
-  | { type: 'pane_voice_request'; ask: PaneVoiceAsk };
+  | { type: 'pane_voice_request'; ask: PaneVoiceAsk }
+  | { type: 'pane_sign_in'; ask: PaneSignIn };
 
 export type FrameResult =
   | { status: 'pending' }
@@ -385,6 +387,8 @@ export class Store {
     if (frame.event === 'pane_voice_request') {
       return { status: 'applied', change: { type: 'pane_voice_request', ask: frame.payload } };
     }
+    // A sign-in page goes to the windows open now too (SPEC 11.6).
+    if (frame.event === 'pane_sign_in') return { status: 'applied', change: { type: 'pane_sign_in', ask: frame.payload } };
     if (this.seq && n <= this.seq[1]) return { status: 'stale' };
     this.seq = [boot, n];
     switch (frame.event) {

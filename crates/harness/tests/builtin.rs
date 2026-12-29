@@ -794,6 +794,7 @@ fn omp_ships_a_voice_extension_for_its_user_extension_folders_and_no_flag() {
     let m = &reg.get("omp").unwrap().manifest;
     let v = m.voice_install().expect("omp ships a voice extension");
     assert_eq!(v.install_as, "extensions/cyberspace-voice.ts");
+    assert_eq!(v.replaces, ["extensions/cyberdeck-voice.ts"]);
     assert_eq!(v.dirs, ["~/.omp/agent", "~/.omp/profiles/*/agent"]);
     assert_eq!(v.dir_env, Some("PI_CODING_AGENT_DIR"));
     assert!(v.text.contains("pane_voice_register"), "the shipped file");

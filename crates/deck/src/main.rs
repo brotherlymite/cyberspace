@@ -15,6 +15,7 @@ mod log;
 mod loginpath;
 mod manager;
 mod notify;
+mod opener;
 mod paths;
 mod runstep;
 mod runsteps;
@@ -158,13 +159,16 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
-    // Called as `ssh` or `scp` through the app's links: Mutagen's ssh, with
-    // the deck's options (SPEC 8.1).
-    if let Some(tool) = std::env::args_os()
-        .next()
-        .and_then(|arg0| sshwrap::called_as(std::path::Path::new(&arg0)))
-    {
-        return sshwrap::run(tool);
+    if let Some(arg0) = std::env::args_os().next().map(PathBuf::from) {
+        // Called as `ssh` or `scp` through the app's links: Mutagen's ssh,
+        // with the deck's options (SPEC 8.1).
+        if let Some(tool) = sshwrap::called_as(&arg0) {
+            return sshwrap::run(tool);
+        }
+        // Called as `xdg-open` in a pane on the VPS (SPEC 11.6).
+        if opener::called_as(&arg0) {
+            return opener::run();
+        }
     }
     let hook = std::env::args().nth(1).as_deref() == Some("state");
     let cli = match Cli::try_parse() {

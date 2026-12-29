@@ -539,6 +539,10 @@ impl Deck {
             .env("DECK_HOME", &home)
             .env("DECK_WORK", deck.dir.path().join("work-root"))
             .env("DECK_TMUX_SOCKET", &deck.socket)
+            // Never yours: a laptop deckd takes the voice extension out of
+            // the omp folders it finds there (SPEC 13.8).
+            .env("HOME", deck.dir.path().join("me"))
+            .env_remove("PI_CODING_AGENT_DIR")
             .env("XDG_CONFIG_HOME", deck.dir.path().join("config"))
             .env("SHELL", &*LOGIN_SHELL)
             .env("PATH", BASE_PATH)

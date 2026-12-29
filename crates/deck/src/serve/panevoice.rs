@@ -270,12 +270,17 @@ impl State {
         }
     }
 
-    /// Tell the windows open now that a pane asks for a call, or no more.
-    fn tell_windows_ask(&self, pane: &PaneId, ask: Option<&Ask>) {
-        let line = self.private_line(Self::ask_event(pane, ask));
+    /// Send an event to the windows open now, outside the ring.
+    pub(super) fn tell_windows(&self, event: Event) {
+        let line = self.private_line(event);
         for w in &self.windows {
             let _ = w.tx.try_send(line.clone());
         }
+    }
+
+    /// Tell the windows open now that a pane asks for a call, or no more.
+    fn tell_windows_ask(&self, pane: &PaneId, ask: Option<&Ask>) {
+        self.tell_windows(Self::ask_event(pane, ask));
     }
 
     /// The asks of now, for a window that just connected.

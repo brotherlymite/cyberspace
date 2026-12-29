@@ -30,6 +30,7 @@ import {
   ROLES,
   RUN_OUTCOMES,
   SCHEDULE_KINDS,
+  SIGN_IN_SITES,
   STEP_MODES,
   STEP_STATUSES,
   SWEEP_KINDS,
@@ -61,6 +62,7 @@ import {
   type PaneCallId,
   type PaneId,
   type PaneInfo,
+  type PaneSignIn,
   type PaneVoiceCall,
   type PaneVoiceTranscript,
   type PaneVoiceUpdate,
@@ -84,6 +86,7 @@ import {
   type SavedBackup,
   type ServiceInstall,
   type Settings,
+  type SignInLink,
   type Snapshot,
   type StageEvent,
   type Step,
@@ -494,11 +497,30 @@ export function parseEventFrame(v: unknown): EventFrame {
         seq,
       };
     }
+    case 'pane_sign_in':
+      return { event: kind, payload: parsePaneSignIn(get(f, 'payload'), at), seq };
     default: {
       const _exhaustive: never = kind;
       return _exhaustive;
     }
   }
+}
+
+function signInSite(link: string): string | undefined {
+  return Object.entries(SIGN_IN_SITES).find(([page]) => link.startsWith(`${page}?`))?.[1];
+}
+
+function isSignInLink(s: string): s is SignInLink {
+  return signInSite(s) !== undefined;
+}
+
+function parsePaneSignIn(v: unknown, at: string): PaneSignIn {
+  const p = record(v, at);
+  const link = str(p, 'link');
+  const site = signInSite(link);
+  // The error never holds the link.
+  if (site === undefined || !isSignInLink(link)) fail(where(p, 'link'), 'a sign-in page the deck opens', null);
+  return { pane: parsePaneId(get(p, 'pane'), where(p, 'pane')), link, site };
 }
 
 function parseHarness(v: unknown, at: string): HarnessInfo {

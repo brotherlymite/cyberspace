@@ -87,5 +87,8 @@ account = ["/provider", "/email"]
 # pi-utils/src/dirs.ts.
 extension = "omp-voice.ts"
 install_as = "extensions/cyberspace-voice.ts"
+# The file's name before the deck was renamed. omp loads every file in the
+# folder, and only one copy can link, so the old one must go.
+replaces = ["extensions/cyberdeck-voice.ts"]
 dirs = ["~/.omp/agent", "~/.omp/profiles/*/agent"]
 dir_env = "PI_CODING_AGENT_DIR"

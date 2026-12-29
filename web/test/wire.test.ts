@@ -51,6 +51,22 @@ test('a pane_opened frame parses into a pane with every field', () => {
   assert.deepEqual(f, { event: 'pane_opened', payload: fullPane(), seq: [7, 3] });
 });
 
+test('a sign-in page names its site, and any other link is refused without being quoted', () => {
+  const link = 'https://claude.ai/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=s1';
+  assert.deepEqual(parseEventFrame(frame('pane_sign_in', { pane: 'p4', link })), {
+    event: 'pane_sign_in',
+    payload: { pane: 'p4', link, site: 'Claude' },
+    seq: [7, 3],
+  });
+  for (const bad of ['https://claude.ai.evil.example/oauth/authorize?state=s1', 'https://claude.ai/new?state=s1', 'javascript:alert(1)']) {
+    refused(() => parseEventFrame(frame('pane_sign_in', { pane: 'p4', link: bad })), /link/);
+    assert.throws(
+      () => parseEventFrame(frame('pane_sign_in', { pane: 'p4', link: bad })),
+      (e: unknown) => e instanceof Error && !e.message.includes(bad),
+    );
+  }
+});
+
 test('missing or null optional fields are left out of the pane', () => {
   const f = parseEventFrame(
     frame('pane_updated', { id: 'p1', kind: 'shell', title: 't', cwd: '/', lamp: 'running', unseen: false, created: 5, harness: null }),

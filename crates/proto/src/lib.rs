@@ -13,6 +13,7 @@ pub mod ids;
 pub mod manager;
 pub mod panevoice;
 pub mod projects;
+pub mod signin;
 pub mod tasks;
 pub mod text;
 
@@ -34,6 +35,7 @@ pub use projects::{
     HostInfo, ProjectDraft, ProjectInfo, ProjectStage, ProjectStageSet, SyncBadge, SyncReport,
     WorkspaceDraft, WorkspaceInfo,
 };
+pub use signin::{SignInError, SignInLink};
 pub use tasks::{
     Actor, Gate, HistoryEntry, Priority, RunOutcome, ScheduleDraft, ScheduleInfo, ScheduleKind,
     ScheduleRun, Step, StepMode, StepSpec, StepState, StepStatus, TaskDraft, TaskInfo, TaskPatch,
@@ -592,6 +594,11 @@ pub enum Request {
     /// it: `deck pane-attach` attaches to it, never to the session's current
     /// window. Answer: the optional server generation and the pane id.
     PaneTmux { pane: PaneId },
+    /// A program in `pane` opened a sign-in page (`deck` called as
+    /// `xdg-open`, SPEC 11.6): the windows open now show a button for it.
+    /// Only a remote deck takes it, and only while a window is open.
+    /// Answer: `null`.
+    PaneSignIn { pane: PaneId, link: SignInLink },
     /// From `deck attach` of the Mac app: start new panes on the tmux
     /// server `<socket>-<generation>`, which that attach started, so they
     /// run under the app run that is open now (SPEC 12). Panes stay on
@@ -704,6 +711,7 @@ impl Request {
             Request::PaneVoiceStart { .. } => "pane_voice_start",
             Request::PaneVoiceStop { .. } => "pane_voice_stop",
             Request::PaneTmux { .. } => "pane_tmux",
+            Request::PaneSignIn { .. } => "pane_sign_in",
             Request::TmuxServer { .. } => "tmux_server",
             Request::PaneVoiceRegister { .. } => "pane_voice_register",
             Request::PaneVoiceAnswer { .. } => "pane_voice_answer",
@@ -794,7 +802,9 @@ impl Request {
             | Request::ManagerLogout { .. }
             | Request::PaneVoiceStart { .. }
             | Request::PaneVoiceStop { .. } => client == Window,
-            Request::PaneTmux { .. } | Request::TmuxServer { .. } => client == Cli,
+            Request::PaneTmux { .. } | Request::PaneSignIn { .. } | Request::TmuxServer { .. } => {
+                client == Cli
+            }
             Request::PaneVoiceRegister { .. }
             | Request::PaneVoiceAnswer { .. }
             | Request::PaneVoicePhase { .. }
@@ -911,8 +921,8 @@ pub enum NoticeLevel {
 }
 
 /// Pushed to window clients. Exceptions: `pane_voice` goes only to the
-/// window that started that call; `pane_voice_request` goes to the windows
-/// open now; `pane_voice_offer`, `pane_voice_hangup` and
+/// window that started that call; `pane_voice_request` and `pane_sign_in`
+/// go to the windows open now; `pane_voice_offer`, `pane_voice_hangup` and
 /// `pane_voice_declined` go only to one pane's voice extension. None of
 /// them enters the event ring or moves `seq` on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -978,6 +988,12 @@ pub enum Event {
         click: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         program: Option<String>,
+    },
+    /// A program in the pane opened a sign-in page: you open it with a
+    /// click. A later one for the same pane takes its place.
+    PaneSignIn {
+        pane: PaneId,
+        link: SignInLink,
     },
     /// To a pane's voice extension only: start a call from this offer.
     PaneVoiceOffer {

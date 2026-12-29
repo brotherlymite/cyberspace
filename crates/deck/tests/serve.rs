@@ -139,6 +139,7 @@ impl Deck {
             .env("SHELL", &*LOGIN_SHELL)
             .env("TEST_LOGIN_PATH", self.dir.path().join("login-bin"))
             .env("PATH", path)
+            .env_remove("PI_CODING_AGENT_DIR")
             .env_remove("DECK_PANE")
             .env_remove("DECK_LOCAL_APP")
             .env_remove("DECK_SOCK")
@@ -3677,6 +3678,14 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
     let victim = me.join("victim.txt");
     std::fs::write(&victim, "keep").unwrap();
     std::os::unix::fs::symlink(&victim, odd.join("cyberspace-voice.ts")).unwrap();
+    // Copies under the file's former name, one of them next to that link,
+    // and an extension of your own.
+    let old = omp.join("profiles/old/agent/extensions");
+    std::fs::create_dir_all(&old).unwrap();
+    for dir in [&old, &odd] {
+        std::fs::write(dir.join("cyberdeck-voice.ts"), "// old\n").unwrap();
+    }
+    std::fs::write(old.join("mine.ts"), "// mine\n").unwrap();
     std::fs::DirBuilder::new()
         .mode(0o700)
         .recursive(true)
@@ -3714,14 +3723,95 @@ fn a_vps_deck_puts_the_voice_extension_in_omps_folders_and_a_laptop_deck_takes_i
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
     let log = std::fs::read_to_string(deck.home().join("logs/serve.log")).unwrap();
     assert!(log.contains("symbolic link; left alone"), "{log}");
+    // The old copy goes only where the new one is in place.
+    assert!(old.join("cyberspace-voice.ts").exists());
+    assert!(!old.join("cyberdeck-voice.ts").exists(), "{log}");
+    assert!(old.join("mine.ts").exists(), "only the deck's files go");
+    assert!(odd.join("cyberdeck-voice.ts").exists());
 
     // As a laptop deck it takes the files out again; the link stays.
     deck.stop();
     std::fs::write(&config, "[host]\nremote = false\n").unwrap();
+    std::fs::write(old.join("cyberdeck-voice.ts"), "// old\n").unwrap();
     deck.serve();
     assert!(!main.exists() && !work.exists());
+    assert!(!old.join("cyberdeck-voice.ts").exists());
     assert!(omp.join("agent/extensions").is_dir(), "folders stay");
     assert!(std::fs::symlink_metadata(odd.join("cyberspace-voice.ts")).is_ok());
+}
+
+const SIGN_IN: &str = "https://claude.ai/oauth/authorize?client_id=9d1c&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&state=s-1";
+
+/// A stand-in for the host's own `xdg-open`, which says what it got.
+fn real_opener(deck: &Deck) {
+    let real = deck.dir.path().join("login-bin/xdg-open");
+    std::fs::write(&real, "#!/bin/sh\necho \"real[$1]\"\n").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_sign_in_page_opened_on_the_vps_reaches_the_window() {
+    let deck = Deck::start_remote();
+    real_opener(&deck);
+    let mut w = deck.client(ClientKind::Window);
+    let script = "xdg-open \"$1\"; echo \"code=$?\"; xdg-open https://example.com/x; exec cat";
+    let pane = w
+        .open(
+            PaneKind::Shell,
+            &deck.work("a"),
+            &["sh", "-c", script, "sh", SIGN_IN],
+        )
+        .unwrap();
+    let link = w.event("the sign-in page", |e| match &e.event {
+        Event::PaneSignIn { pane: p, link } if *p == pane.id => Some(link.clone()),
+        _ => None,
+    });
+    assert_eq!(link.as_str(), SIGN_IN);
+    // Any other page is left to the host's own opener.
+    let screen = w.wait_screen(&pane.id, "real[https://example.com/x]");
+    assert!(screen.contains("code=0"), "{screen}");
+    assert!(!screen.contains("real[https://claude.ai"), "{screen}");
+    let log = std::fs::read_to_string(deck.home().join("logs/serve.log")).unwrap();
+    assert!(!log.contains("s-1"), "the link is not logged: {log}");
+    assert_eq!(mode(&deck.home().join("shims")), 0o700);
+}
+
+#[test]
+fn a_sign_in_page_opens_as_always_without_a_window_or_on_a_laptop() {
+    let mut deck = Deck::start_remote();
+    real_opener(&deck);
+    let shim = deck.home().join("shims/xdg-open");
+    // Called as the pane would, but no window is open.
+    let open = |deck: &Deck| {
+        let out = Command::new(&shim)
+            .arg(SIGN_IN)
+            .env("DECK_HOME", deck.home())
+            .env("DECK_SOCK", deck.sock())
+            .env("DECK_PANE", "p1")
+            .env("PATH", deck.dir.path().join("login-bin"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(open(&deck), format!("real[{SIGN_IN}]\n"));
+
+    deck.stop();
+    let config = deck.home().join("config.toml");
+    std::fs::write(&config, "[host]\nremote = false\n").unwrap();
+    deck.serve();
+    assert!(
+        std::fs::symlink_metadata(&shim).is_err(),
+        "a laptop has its own"
+    );
+    let mut cli = deck.client(ClientKind::Cli);
+    let _w = deck.client(ClientKind::Window);
+    let err = cli
+        .call(Request::PaneSignIn {
+            pane: PaneId::new(1),
+            link: SIGN_IN.to_owned().try_into().unwrap(),
+        })
+        .unwrap_err();
+    assert!(err.contains("laptop"), "{err}");
 }
 
 #[test]

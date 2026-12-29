@@ -41,6 +41,8 @@ const COMMANDS: &[&str] = &[
     "sync_resume",
     "sync_remove_old",
     "open_url",
+    "pane_sign_in",
+    "clipboard_write",
 ];
 
 fn main() -> ExitCode {

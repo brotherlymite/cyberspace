@@ -26,5 +26,10 @@ nix = { version = "0.31", features = ["process", "signal"] }
 sha2 = "0.10"
 tempfile = "3"
 
+# The clipboard. Tauri's window is a GTK window on Linux, so this adds no
+# new crate.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [lints]
 workspace = true

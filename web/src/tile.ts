@@ -58,12 +58,30 @@ export interface TileHost {
   hearCall(id: PaneId): void;
   /** The red dot: end the call. */
   endCall(): void;
+  /** The sign-in page a program in the pane opened, while it waits for your click (SPEC 11.6). */
+  signInFor(id: PaneId): TileSignIn | null;
+  /** Open that page in your browser. */
+  signIn(id: PaneId): void;
+  /** Hand the address the browser ended on to the program in the pane. */
+  finishSignIn(id: PaneId, typed: string): void;
+  /** Take the sign-in bar away. */
+  dropSignIn(id: PaneId): void;
+}
+
+export interface TileSignIn {
+  /** What you sign in to: "Claude". */
+  site: string;
+  /** The page waits for your click, opens, waits for the address it ended on, or that address is on its way. */
+  step: 'offer' | 'opening' | 'paste' | 'sending';
+  /** What is wrong with the address you pasted; empty when nothing is. */
+  error: string;
 }
 
 export class TileView {
   readonly el: HTMLDivElement;
   private readonly head: HTMLDivElement;
   private readonly body: HTMLDivElement;
+  private readonly signBar: SignInBar;
   private pane: PaneInfo;
   private live: LiveTerm | null = null;
   /** How the attach ended. The terminal keeps showing its last screen. */
@@ -79,6 +97,10 @@ export class TileView {
     this.host = host;
     this.head = h('div', { class: 'tile-head' });
     this.body = h('div', { class: 'tile-body' });
+    this.signBar = new SignInBar(
+      (typed) => this.host.finishSignIn(this.pane.id, typed),
+      () => this.host.dropSignIn(this.pane.id),
+    );
     this.el = h('div', { class: 'tile', attrs: { tabindex: '-1' } }, this.head, this.body);
     this.el.addEventListener('pointerdown', () => this.host.select(this.pane.id));
     this.el.addEventListener('focusin', () => this.host.select(this.pane.id));
@@ -140,16 +162,36 @@ export class TileView {
     const sync = this.host.syncFor(p);
     // Laptop terminals have no voice.
     const voice = local ? null : this.host.voiceFor(p.id);
+    const signIn = local ? null : this.host.signInFor(p.id);
     const sig = [
       p.title, summary, p.lamp, p.unseen, meta, p.exit, p.cwd, p.task, this.host.view, this.host.zoomed === p.id,
       canResume, canAttach, this.resuming, note?.detail, this.host.remote,
       sync ? JSON.stringify([sync.badge, sync.pending, sync.conflicts.length, sync.message]) : '',
       voice ? JSON.stringify(voice) : '',
+      signIn ? JSON.stringify(signIn) : '',
     ].join('\u0000');
     if (sig === this.headSig) return;
     this.headSig = sig;
 
+    const pasting = signIn?.step === 'paste' || signIn?.step === 'sending';
+    if (signIn && pasting) {
+      this.signBar.show(signIn);
+      if (!this.signBar.el.isConnected) this.head.after(this.signBar.el);
+    } else {
+      this.signBar.hide();
+    }
+
     const actions: HTMLButtonElement[] = [];
+    if (signIn && !pasting) {
+      const b = action(
+        signIn.step === 'opening' ? 'Opening…' : `Sign in to ${signIn.site}`,
+        `Open the ${signIn.site} sign-in page in your browser. This tile then says what to do next.`,
+        () => this.host.signIn(p.id),
+        signIn.step === 'opening',
+      );
+      b.classList.replace('btn-ghost', 'btn-primary');
+      actions.push(b);
+    }
     if (voice?.asking) actions.push(action(askWords(p.id, voice.program), 'Start the call this program asks for, with your mic and speaker', () => this.host.allowCall(p.id)));
     if (canAttach) {
       actions.push(
@@ -237,6 +279,11 @@ export class TileView {
     else this.el.focus({ preventScroll: true });
   }
 
+  /** Put the keyboard in the sign-in bar, ready for the address. */
+  focusSignIn(): void {
+    this.signBar.focus();
+  }
+
   /** Send keys to the live terminal, if there is one. */
   send(data: string): void {
     this.live?.send(data);
@@ -246,6 +293,52 @@ export class TileView {
     this.live?.dispose();
     this.live = null;
     this.el.remove();
+  }
+}
+
+/** On top of a pane while you sign in: what to do, and the box for the address (SPEC 11.6). It keeps its box across redraws, so a paste is never cut. */
+class SignInBar {
+  readonly el: HTMLDivElement;
+  private readonly hint = h('p', { class: 'tile-signin-hint', attrs: { role: 'status' } });
+  private readonly input: HTMLInputElement;
+  private readonly send: HTMLButtonElement;
+
+  constructor(finish: (typed: string) => void, close: () => void) {
+    this.input = h('input', {
+      class: 'input tile-signin-input',
+      attrs: { maxlength: 8192, spellcheck: 'false', autocomplete: 'off', placeholder: 'http://localhost…', 'aria-label': 'The address of the last page' },
+      on: {
+        keydown: (e) => {
+          if (e.key === 'Enter') this.send.click();
+        },
+      },
+    });
+    this.send = h('button', { class: 'btn btn-small btn-primary', attrs: { type: 'button' }, on: { click: () => finish(this.input.value) } });
+    this.el = h('div', { class: 'tile-signin' },
+      this.hint,
+      this.input,
+      this.send,
+      h('button', { class: 'tile-btn', text: '×', title: 'Close this hint. You can still paste the address into the terminal.', attrs: { type: 'button', 'aria-label': 'Close this hint' }, on: { click: close } }),
+    );
+  }
+
+  show(s: TileSignIn): void {
+    const sending = s.step === 'sending';
+    this.hint.textContent = s.error || `Sign in to ${s.site} in your browser. The last page will not load, and that is fine: copy its address and paste it here.`;
+    this.hint.classList.toggle('is-error', s.error !== '');
+    this.input.disabled = sending;
+    this.send.disabled = sending;
+    this.send.textContent = sending ? 'Sending…' : 'Finish sign-in';
+  }
+
+  /** The address holds a one-time code: it goes with the bar. */
+  hide(): void {
+    this.input.value = '';
+    this.el.remove();
+  }
+
+  focus(): void {
+    this.input.focus({ preventScroll: true });
   }
 }
 
